@@ -1,0 +1,80 @@
+/** Pseudo revision for the empty tree, used as the "from" side of a root commit or of a repository without HEAD. */
+export const EMPTY = 'EMPTY';
+/** Pseudo revision for the working tree (staged + unstaged + untracked). */
+export const WORKTREE = 'WORKTREE';
+
+export const THEMES = ['system', 'light', 'dark', 'hc-dark', 'hc-light'] as const;
+export type Theme = (typeof THEMES)[number];
+
+export interface ViewSettings {
+  theme: Theme;
+  sideBySide: boolean;
+  ignoreWhitespace: boolean;
+  hideUnchanged: boolean;
+  wordWrap: boolean;
+  /** Sidebar width and commit pane height in px; 0 keeps the CSS default. */
+  sidebarWidth: number;
+  commitsHeight: number;
+}
+
+export const DEFAULT_VIEW_SETTINGS: ViewSettings = {
+  theme: 'system',
+  sideBySide: true,
+  ignoreWhitespace: false,
+  hideUnchanged: false,
+  wordWrap: false,
+  sidebarWidth: 0,
+  commitsHeight: 0,
+};
+
+export interface Commit {
+  sha: string;
+  short: string;
+  subject: string;
+  author: string;
+  date: string;
+  parents: string[];
+}
+
+export interface PullRequestInfo {
+  number: number;
+  title: string;
+  url: string;
+  state: string;
+  author: string;
+  repo: string;
+  baseRefName: string;
+  headRefName: string;
+}
+
+export interface RepoState {
+  name: string;
+  /** Set when viewing a pull request; there is no working tree row then. */
+  pr: PullRequestInfo | null;
+  root: string;
+  branch: string | null;
+  head: string | null;
+  /** Base ref the commit list is measured against, or null when the list shows recent history. */
+  base: string | null;
+  /** merge-base of `base` and HEAD, used as the "from" side when the whole branch is selected. */
+  mergeBase: string | null;
+  dirty: boolean;
+  commits: Commit[];
+  truncated: boolean;
+}
+
+export type FileStatus = 'A' | 'M' | 'D' | 'R' | 'C' | 'T' | 'U';
+
+export interface ChangedFile {
+  status: FileStatus;
+  path: string;
+  oldPath?: string;
+  additions: number | null;
+  deletions: number | null;
+}
+
+export type Blob =
+  | { kind: 'text'; text: string }
+  | { kind: 'binary' }
+  | { kind: 'tooLarge'; size: number }
+  | { kind: 'missing' };

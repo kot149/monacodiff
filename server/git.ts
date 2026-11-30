@@ -1,0 +1,248 @@
+import { execFile } from 'node:child_process';
+import { lstat, readFile, readlink, realpath } from 'node:fs/promises';
+import path from 'node:path';
+import { EMPTY, WORKTREE, type Blob, type ChangedFile, type Commit, type FileStatus, type RepoState } from '../shared/types.ts';
+import type { PrSession } from './pr.ts';
+
+const EMPTY_TREE_SHA1 = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+const EMPTY_TREE_SHA256 = '6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321';
+const MAX_BLOB_BYTES = 5 * 1024 * 1024;
+
+export class GitError extends Error {}
+
+function git(cwd: string, args: string[]): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    execFile('git', args, { cwd, encoding: 'buffer', maxBuffer: 256 * 1024 * 1024 }, (err, stdout, stderr) => {
+      if (err) reject(new GitError(`git ${args.join(' ')}: ${stderr.toString().trim() || err.message}`));
+      else resolve(stdout);
+    });
+  });
+}
+
+async function gitText(cwd: string, args: string[]): Promise<string> {
+  return (await git(cwd, args)).toString('utf8');
+}
+
+async function gitOk(cwd: string, args: string[]): Promise<string | null> {
+  try {
+    return (await gitText(cwd, args)).trim();
+  } catch {
+    return null;
+  }
+}
+
+export class Repo {
+  /** Working tree root, or the git directory of a bare repository. */
+  readonly root: string;
+  readonly bare: boolean;
+  private emptyTree: string;
+
+  private constructor(root: string, bare: boolean, emptyTree: string) {
+    this.root = root;
+    this.bare = bare;
+    this.emptyTree = emptyTree;
+  }
+
+  static async open(dir: string): Promise<Repo> {
+    let root = await gitOk(dir, ['rev-parse', '--show-toplevel']);
+    let bare = false;
+    if (!root && (await gitOk(dir, ['rev-parse', '--is-bare-repository'])) === 'true') {
+      root = path.resolve(dir, (await gitOk(dir, ['rev-parse', '--git-dir'])) ?? '.');
+      bare = true;
+    }
+    if (!root) throw new GitError(`not inside a git repository: ${dir}`);
+    const format = await gitOk(root, ['rev-parse', '--show-object-format']);
+    return new Repo(root, bare, format === 'sha256' ? EMPTY_TREE_SHA256 : EMPTY_TREE_SHA1);
+  }
+
+  private assertWorktree(rev: string) {
+    if (rev === WORKTREE && this.bare) throw new GitError('bare repository has no working tree');
+  }
+
+  /** The candidate ref with the fewest commits between it and HEAD, preferring ancestors of HEAD. */
+  async detectBase(): Promise<string> {
+    const defaultBase = (await gitOk(this.root, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'])) || 'origin/main';
+    const current = await gitOk(this.root, ['rev-parse', '--abbrev-ref', 'HEAD']);
+    const refs = await gitOk(this.root, [
+      'for-each-ref', '--sort=-committerdate', '--count=50', '--format=%(refname:short)', 'refs/heads', 'refs/remotes/origin',
+    ]);
+    const candidates = [defaultBase, ...(refs ? refs.split('\n') : [])];
+
+    let best: { ref: string; rank: number; ahead: number } | null = null;
+    for (const ref of candidates) {
+      if (!ref || ref === current || ref === `origin/${current}` || ref === 'origin/HEAD') continue;
+      if (!(await gitOk(this.root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]))) continue;
+      const ahead = Number((await gitOk(this.root, ['rev-list', '--count', `${ref}..HEAD`])) ?? 0);
+      if (!(ahead > 0)) continue;
+      const rank = (await gitOk(this.root, ['merge-base', '--is-ancestor', ref, 'HEAD'])) === null ? 1 : 0;
+      if (!best || rank < best.rank || (rank === best.rank && ahead < best.ahead)) best = { ref, rank, ahead };
+    }
+    if (!best || best.ref === 'origin') return defaultBase;
+    return best.ref;
+  }
+
+  async state(opts: { base?: string; maxCommits: number; pr?: PrSession }): Promise<RepoState> {
+    if (opts.pr) return this.prState(opts.pr, opts.maxCommits);
+    const head = await gitOk(this.root, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']);
+    const branch = await gitOk(this.root, ['symbolic-ref', '--short', '--quiet', 'HEAD']);
+    const status = await gitText(this.root, ['status', '--porcelain', '-z', '--untracked-files=all']);
+
+    let base: string | null = null;
+    let mergeBase: string | null = null;
+    let commits: Commit[] = [];
+    if (head) {
+      const baseRef = opts.base ?? (await this.detectBase());
+      if (await gitOk(this.root, ['rev-parse', '--verify', '--quiet', `${baseRef}^{commit}`])) {
+        commits = await this.log(`${baseRef}..HEAD`, opts.maxCommits + 1);
+        if (commits.length > 0) {
+          base = baseRef;
+          mergeBase = await gitOk(this.root, ['merge-base', baseRef, 'HEAD']);
+        }
+      }
+      if (commits.length === 0) commits = await this.log('HEAD', opts.maxCommits + 1);
+    }
+    const truncated = commits.length > opts.maxCommits;
+    if (truncated) commits = commits.slice(0, opts.maxCommits);
+
+    return {
+      name: path.basename(this.root),
+      pr: null,
+      root: this.root,
+      branch,
+      head,
+      base,
+      mergeBase,
+      dirty: status.length > 0,
+      commits,
+      truncated,
+    };
+  }
+
+  /** Commits of a pull request, measured from its base branch like GitHub's "Files changed" (`base...head`). */
+  private async prState(pr: PrSession, maxCommits: number): Promise<RepoState> {
+    const head = await gitOk(this.root, ['rev-parse', '--verify', '--quiet', `${pr.headRef}^{commit}`]);
+    if (!head) throw new GitError(`PR head not fetched: ${pr.headRef}`);
+    let commits = await this.log(`${pr.baseRef}..${head}`, maxCommits + 1);
+    const truncated = commits.length > maxCommits;
+    if (truncated) commits = commits.slice(0, maxCommits);
+    return {
+      name: pr.info.repo,
+      pr: pr.info,
+      root: this.root,
+      branch: pr.info.headRefName,
+      head,
+      base: pr.info.baseRefName,
+      mergeBase: await gitOk(this.root, ['merge-base', pr.baseRef, head]),
+      dirty: false,
+      commits,
+      truncated,
+    };
+  }
+
+  private async log(range: string, max: number): Promise<Commit[]> {
+    const out = await gitOk(this.root, [
+      'log', '--first-parent', `-n${max}`, '--format=%H%x1f%h%x1f%P%x1f%an%x1f%aI%x1f%s%x1e', range, '--',
+    ]);
+    if (!out) return [];
+    return out
+      .split('\x1e')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((rec) => {
+        const [sha, short, parents, author, date, subject] = rec.split('\x1f');
+        return { sha, short, parents: parents ? parents.split(' ') : [], author, date, subject };
+      });
+  }
+
+  private tree(rev: string): string {
+    return rev === EMPTY ? this.emptyTree : rev;
+  }
+
+  async files(from: string, to: string): Promise<ChangedFile[]> {
+    this.assertWorktree(to);
+    const range = to === WORKTREE ? [this.tree(from)] : [this.tree(from), to];
+    const common = ['diff', '-M', '-z', '--no-color', '--no-ext-diff', '--ignore-submodules=none'];
+    const [nameStatus, numstat] = await Promise.all([
+      gitText(this.root, [...common, '--name-status', ...range, '--']),
+      gitText(this.root, [...common, '--numstat', ...range, '--']),
+    ]);
+
+    const files = new Map<string, ChangedFile>();
+    const ns = nameStatus.split('\0');
+    for (let i = 0; i < ns.length - 1; ) {
+      const code = ns[i++];
+      const status = code[0] as FileStatus;
+      if (status === 'R' || status === 'C') {
+        const oldPath = ns[i++];
+        const newPath = ns[i++];
+        files.set(newPath, { status, path: newPath, oldPath, additions: null, deletions: null });
+      } else {
+        const p = ns[i++];
+        files.set(p, { status, path: p, additions: null, deletions: null });
+      }
+    }
+
+    const nm = numstat.split('\0');
+    for (let i = 0; i < nm.length - 1; ) {
+      const [add, del, p] = nm[i++].split('\t');
+      const target = p === '' ? (i++, nm[i++]) : p;
+      const f = files.get(target);
+      if (f && add !== '-') {
+        f.additions = Number(add);
+        f.deletions = Number(del);
+      }
+    }
+
+    if (to === WORKTREE) {
+      const untracked = await gitText(this.root, ['ls-files', '--others', '--exclude-standard', '-z']);
+      for (const p of untracked.split('\0').filter(Boolean)) {
+        // Nested repositories are listed as "dir/"; their contents are not part of this repository.
+        if (files.has(p) || p.endsWith('/')) continue;
+        files.set(p, { status: 'A', path: p, additions: await this.countLines(p), deletions: 0 });
+      }
+    }
+
+    return [...files.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  }
+
+  private async countLines(rel: string): Promise<number | null> {
+    const blob = await this.blob(WORKTREE, rel);
+    if (blob.kind !== 'text') return null;
+    if (blob.text === '') return 0;
+    const n = blob.text.split('\n').length;
+    return blob.text.endsWith('\n') ? n - 1 : n;
+  }
+
+  async blob(rev: string, rel: string): Promise<Blob> {
+    if (rev === EMPTY) return { kind: 'missing' };
+    this.assertWorktree(rev);
+    let buf: Buffer;
+    if (rev === WORKTREE) {
+      const abs = path.resolve(this.root, rel);
+      if (abs !== this.root && !abs.startsWith(this.root + path.sep)) throw new GitError(`path outside repository: ${rel}`);
+      let st;
+      try {
+        st = await lstat(abs);
+      } catch {
+        return { kind: 'missing' };
+      }
+      if (st.isSymbolicLink()) return { kind: 'text', text: await readlink(abs) };
+      if (!st.isFile()) return { kind: 'missing' };
+      const real = await realpath(abs);
+      if (!real.startsWith((await realpath(this.root)) + path.sep)) throw new GitError(`path outside repository: ${rel}`);
+      if (st.size > MAX_BLOB_BYTES) return { kind: 'tooLarge', size: st.size };
+      buf = await readFile(abs);
+    } else {
+      const spec = `${rev}:${rel}`;
+      const size = await gitOk(this.root, ['cat-file', '-s', spec]);
+      if (size === null) return { kind: 'missing' };
+      if (Number(size) > MAX_BLOB_BYTES) return { kind: 'tooLarge', size: Number(size) };
+      // Submodule entries are commits, not blobs; show the pinned commit like `git diff` does.
+      const type = await gitOk(this.root, ['cat-file', '-t', spec]);
+      if (type === 'commit') return { kind: 'text', text: `Subproject commit ${await gitOk(this.root, ['rev-parse', spec])}\n` };
+      buf = await git(this.root, ['cat-file', 'blob', spec]);
+    }
+    if (buf.subarray(0, 8000).includes(0)) return { kind: 'binary' };
+    return { kind: 'text', text: new TextDecoder('utf-8').decode(buf) };
+  }
+}

@@ -1,0 +1,184 @@
+import type { Blob, ChangedFile } from '../shared/types.ts';
+import { api } from './api.ts';
+import { h, nodes } from './dom.ts';
+import { monaco } from './monaco.ts';
+
+export interface ViewOptions {
+  sideBySide: boolean;
+  ignoreWhitespace: boolean;
+  hideUnchanged: boolean;
+  wordWrap: boolean;
+}
+
+function blobText(blob: Blob): string | null {
+  return blob.kind === 'text' ? blob.text : blob.kind === 'missing' ? '' : null;
+}
+
+function blobNote(blob: Blob): string {
+  if (blob.kind === 'binary') return 'Binary file';
+  if (blob.kind === 'tooLarge') return `File too large to display (${(blob.size / 1024 / 1024).toFixed(1)} MB)`;
+  return '';
+}
+
+/** Monaco diff editor for one file, plus the header and the placeholder shown when nothing can be diffed. */
+export class Viewer {
+  readonly el: HTMLElement;
+  private header: HTMLElement;
+  private host: HTMLElement;
+  private placeholder: HTMLElement;
+  private editor: monaco.editor.IStandaloneDiffEditor;
+  private seq = 0;
+  private modelSeq = 0;
+  private shown: { key: string; original: string; modified: string } | null = null;
+
+  constructor(opts: ViewOptions) {
+    this.header = h('div', { class: 'viewer-header' });
+    this.host = h('div', { class: 'editor-host' });
+    this.placeholder = h('div', { class: 'placeholder' }, 'Select a file');
+    this.el = h('main', { class: 'viewer' }, this.header, h('div', { class: 'editor-wrap' }, this.host, this.placeholder));
+
+    this.editor = monaco.editor.createDiffEditor(this.host, {
+      automaticLayout: true,
+      readOnly: true,
+      originalEditable: false,
+      renderOverviewRuler: true,
+      scrollBeyondLastLine: false,
+      minimap: { enabled: false },
+      fontSize: 13,
+      diffWordWrap: 'inherit',
+      useInlineViewWhenSpaceIsLimited: false,
+      stickyScroll: { enabled: true },
+      ...this.editorOptions(opts),
+    });
+    this.showPlaceholder('Select a file');
+  }
+
+  private editorOptions(opts: ViewOptions): monaco.editor.IDiffEditorOptions {
+    return {
+      renderSideBySide: opts.sideBySide,
+      ignoreTrimWhitespace: opts.ignoreWhitespace,
+      hideUnchangedRegions: { enabled: opts.hideUnchanged, contextLineCount: 3, minimumLineCount: 3, revealLineCount: 20 },
+      wordWrap: opts.wordWrap ? 'on' : 'off',
+    };
+  }
+
+  setOptions(opts: ViewOptions) {
+    this.editor.updateOptions(this.editorOptions(opts));
+  }
+
+  goToDiff(target: 'next' | 'previous') {
+    this.editor.goToDiff(target);
+  }
+
+  focus() {
+    this.editor.getModifiedEditor().focus();
+  }
+
+  showPlaceholder(text: string) {
+    this.shown = null;
+    this.placeholder.textContent = text;
+    this.placeholder.hidden = false;
+    this.header.replaceChildren();
+    this.setModels(null);
+  }
+
+  private setModels(models: { original: monaco.editor.ITextModel; modified: monaco.editor.ITextModel } | null) {
+    const old = this.editor.getModel();
+    this.editor.setModel(models);
+    old?.original.dispose();
+    old?.modified.dispose();
+  }
+
+  private renderHeader(file: ChangedFile, note = '') {
+    this.header.replaceChildren(
+      ...nodes([
+        h('span', { class: `status status-${file.status}` }, file.status),
+        file.oldPath ? h('span', { class: 'path old' }, file.oldPath) : null,
+        file.oldPath ? h('span', { class: 'arrow codicon codicon-arrow-right' }) : null,
+        h('span', { class: 'path' }, file.path),
+        h(
+          'span',
+          { class: 'stat' },
+          file.additions ? h('span', { class: 'add' }, `+${file.additions}`) : null,
+          file.deletions ? h('span', { class: 'del' }, `−${file.deletions}`) : null,
+        ),
+        note ? h('span', { class: 'note' }, note) : null,
+        h('span', { class: 'spacer' }),
+        h(
+          'button',
+          { class: 'icon-button', title: 'Previous change (Shift+F7)', onclick: () => this.goToDiff('previous') },
+          h('span', { class: 'codicon codicon-arrow-up' }),
+        ),
+        h(
+          'button',
+          { class: 'icon-button', title: 'Next change (F7)', onclick: () => this.goToDiff('next') },
+          h('span', { class: 'codicon codicon-arrow-down' }),
+        ),
+        h(
+          'button',
+          {
+            class: 'icon-button',
+            title: 'Copy path',
+            onclick: () => navigator.clipboard?.writeText(file.path),
+          },
+          h('span', { class: 'codicon codicon-copy' }),
+        ),
+      ]),
+    );
+  }
+
+  /**
+   * Shows the diff of `file` between two revisions. With `keepView`, the scroll position is kept and
+   * nothing is redrawn when both sides are unchanged, so periodic refreshes do not disturb reading.
+   */
+  async open(file: ChangedFile, from: string, to: string, keepView = false): Promise<void> {
+    const seq = ++this.seq;
+    const key = `${from}:${to}:${file.oldPath ?? ''}:${file.path}`;
+    const [orig, mod] = await Promise.all([
+      file.status === 'A' ? Promise.resolve<Blob>({ kind: 'missing' }) : api.blob(from, file.oldPath ?? file.path),
+      file.status === 'D' ? Promise.resolve<Blob>({ kind: 'missing' }) : api.blob(to, file.path),
+    ]);
+    if (seq !== this.seq) return;
+
+    const original = blobText(orig);
+    const modified = blobText(mod);
+    if (original === null || modified === null) {
+      this.showPlaceholder(blobNote(original === null ? orig : mod));
+      this.renderHeader(file);
+      return;
+    }
+    if (keepView && this.shown?.key === key && this.shown.original === original && this.shown.modified === modified) {
+      this.renderHeader(file);
+      return;
+    }
+
+    const viewState = keepView && this.shown?.key === key ? this.editor.saveViewState() : null;
+    const id = ++this.modelSeq;
+    const originalModel = monaco.editor.createModel(original, undefined, monaco.Uri.from({ scheme: 'original', path: `/${id}/${file.oldPath ?? file.path}` }));
+    const modifiedModel = monaco.editor.createModel(modified, undefined, monaco.Uri.from({ scheme: 'modified', path: `/${id}/${file.path}` }));
+    this.placeholder.hidden = true;
+    const note = original !== modified ? '' : file.status === 'A' || file.status === 'D' ? 'Empty file' : 'No content changes (mode or rename only)';
+    this.renderHeader(file, note);
+    this.setModels({ original: originalModel, modified: modifiedModel });
+    this.shown = { key, original, modified };
+
+    if (viewState) {
+      this.editor.restoreViewState(viewState);
+      return;
+    }
+    const sub = this.editor.onDidUpdateDiff(() => {
+      sub.dispose();
+      const first = this.editor.getLineChanges()?.[0];
+      if (first) {
+        const line = first.modifiedEndLineNumber > 0 ? first.modifiedStartLineNumber : first.originalStartLineNumber;
+        const target = first.modifiedEndLineNumber > 0 ? this.editor.getModifiedEditor() : this.editor.getOriginalEditor();
+        target.revealLineNearTop(line);
+      }
+    });
+  }
+
+  /** One of Monaco's built-in themes: vs, vs-dark, hc-black, hc-light. */
+  setTheme(name: string) {
+    monaco.editor.setTheme(name);
+  }
+}

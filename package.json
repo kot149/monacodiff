@@ -1,0 +1,28 @@
+{
+  "name": "monacodiff",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:api": "bun --watch server/cli.ts --api-only --port 5199",
+    "build": "tsc && vite build",
+    "start": "bun server/cli.ts",
+    "typecheck": "tsc"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "typescript": "~7.0.2",
+    "vite": "^8.4.0"
+  },
+  "dependencies": {
+    "monaco-editor": "^0.58.0"
+  },
+  "description": "Browse git diffs in the browser with the Monaco diff editor",
+  "bin": {
+    "monacodiff": "bin/monacodiff.js"
+  },
+  "engines": {
+    "bun": ">=1.2"
+  }
+}
