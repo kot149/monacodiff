@@ -15,7 +15,7 @@ The PR is fetched into <dir> when it is a clone of the PR's repository, otherwis
 
 Options:
   -p, --port <n>         Port to listen on (default: random free port)
-  -b, --base <ref>       Base ref for branch changes (default: auto-detected)
+  -b, --base <ref>       Base ref for branch changes (default: the open PR's base, else auto-detected)
   -n, --max-commits <n>  Number of commits to list (default: 200)
       --no-open          Do not open the browser
       --api-only         Serve only /api (for the Vite dev server)

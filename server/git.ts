@@ -36,6 +36,7 @@ export class Repo {
   readonly root: string;
   readonly bare: boolean;
   private emptyTree: string;
+  private prBases = new Map<string, Promise<string | null>>();
 
   private constructor(root: string, bare: boolean, emptyTree: string) {
     this.root = root;
@@ -74,11 +75,56 @@ export class Repo {
       if (!(await gitOk(this.root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]))) continue;
       const ahead = Number((await gitOk(this.root, ['rev-list', '--count', `${ref}..HEAD`])) ?? 0);
       if (!(ahead > 0)) continue;
-      const rank = (await gitOk(this.root, ['merge-base', '--is-ancestor', ref, 'HEAD'])) === null ? 1 : 0;
+      const ancestor = (await gitOk(this.root, ['merge-base', '--is-ancestor', ref, 'HEAD'])) !== null;
+      const rank = ancestor && (await this.onFirstParentChain(ref)) ? 0 : 1;
       if (!best || rank < best.rank || (rank === best.rank && ahead < best.ahead)) best = { ref, rank, ahead };
     }
     if (!best || best.ref === 'origin') return defaultBase;
     return best.ref;
+  }
+
+  /**
+   * Whether `ref` is one of HEAD's first-parent ancestors, i.e. HEAD grew from it.
+   * A branch merged into HEAD's history through a second parent is an ancestor too, but not a base.
+   */
+  private async onFirstParentChain(ref: string): Promise<boolean> {
+    const n = await gitOk(this.root, ['rev-list', '--first-parent', '--count', `${ref}..HEAD`]);
+    if (n === null) return false;
+    const [at, tip] = await Promise.all([
+      gitOk(this.root, ['rev-parse', '--verify', '--quiet', `HEAD~${n}^{commit}`]),
+      gitOk(this.root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]),
+    ]);
+    return at !== null && at === tip;
+  }
+
+  /** Base branch of the open pull request for `branch`, looked up once per branch with `gh`; null without one. */
+  private prBase(branch: string): Promise<string | null> {
+    let base = this.prBases.get(branch);
+    if (!base) {
+      base = this.lookupPrBase(branch);
+      this.prBases.set(branch, base);
+    }
+    return base;
+  }
+
+  private async lookupPrBase(branch: string): Promise<string | null> {
+    const out = await new Promise<string | null>((resolve) => {
+      execFile('gh', ['pr', 'view', branch, '--json', 'baseRefName,state'], { cwd: this.root, timeout: 15_000 }, (err, stdout) =>
+        resolve(err ? null : stdout.toString()),
+      );
+    });
+    let view: { baseRefName?: string; state?: string };
+    try {
+      view = JSON.parse(out ?? '');
+    } catch {
+      return null;
+    }
+    if (view.state !== 'OPEN' || !view.baseRefName) return null;
+    const remote = (await gitOk(this.root, ['config', `branch.${branch}.remote`])) || 'origin';
+    for (const ref of [`${remote}/${view.baseRefName}`, view.baseRefName]) {
+      if (await gitOk(this.root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])) return ref;
+    }
+    return null;
   }
 
   async state(opts: { base?: string; maxCommits: number; pr?: PrSession }): Promise<RepoState> {
@@ -91,7 +137,7 @@ export class Repo {
     let mergeBase: string | null = null;
     let commits: Commit[] = [];
     if (head) {
-      const baseRef = opts.base ?? (await this.detectBase());
+      const baseRef = opts.base ?? (branch && (await this.prBase(branch))) ?? (await this.detectBase());
       if (await gitOk(this.root, ['rev-parse', '--verify', '--quiet', `${baseRef}^{commit}`])) {
         commits = await this.log(`${baseRef}..HEAD`, opts.maxCommits + 1);
         if (commits.length > 0) {

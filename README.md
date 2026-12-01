@@ -1,6 +1,6 @@
 # monacodiff
 
-Browse git diffs in the browser with the Monaco diff editor. The commit list shows uncommitted changes, then the commits of the current branch since its base branch (or recent history when there is no branch diff).
+Browse git diffs in the browser with the Monaco diff editor. The commit list shows uncommitted changes, then the commits of the current branch since its base branch (or recent history when there is no branch diff). The base branch is that of the branch's open pull request when `gh` finds one, otherwise it is detected from local and `origin` branches.
 
 ## Setup
 
