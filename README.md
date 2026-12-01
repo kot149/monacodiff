@@ -29,6 +29,14 @@ View settings (theme, toggles, pane sizes) and remembered clones are stored in `
 - Each pane collapses by clicking its title; the lowest open pane takes the remaining height.
 - Keys: `n` / `p` next/previous file, `F7` / `Shift+F7` next/previous change, `r` refresh, `/` filter. The view also refreshes when the window regains focus.
 
+### Open in Orca's built-in browser
+
+In an [Orca](https://github.com/stablyai/orca) terminal, this opens the page in a new tab of Orca's built-in browser instead of the default browser:
+
+```sh
+monacodiff --no-open | while IFS= read -r l; do printf '%s\n' "$l"; case $l in *http://127.0.0.1:*) orca tab create --url "${l##* }" >/dev/null;; esac; done
+```
+
 ## Development
 
 ```sh
