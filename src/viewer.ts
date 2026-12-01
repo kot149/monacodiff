@@ -1,6 +1,6 @@
 import type { Blob, ChangedFile } from '../shared/types.ts';
 import { api } from './api.ts';
-import { h, nodes } from './dom.ts';
+import { h, nodes, spinner } from './dom.ts';
 import { monaco } from './monaco.ts';
 
 export interface ViewOptions {
@@ -26,6 +26,7 @@ export class Viewer {
   private header: HTMLElement;
   private host: HTMLElement;
   private placeholder: HTMLElement;
+  private loading: HTMLElement;
   private editor: monaco.editor.IStandaloneDiffEditor;
   private seq = 0;
   private modelSeq = 0;
@@ -34,8 +35,14 @@ export class Viewer {
   constructor(opts: ViewOptions) {
     this.header = h('div', { class: 'viewer-header' });
     this.host = h('div', { class: 'editor-host' });
-    this.placeholder = h('div', { class: 'placeholder' }, 'Select a file');
-    this.el = h('main', { class: 'viewer' }, this.header, h('div', { class: 'editor-wrap' }, this.host, this.placeholder));
+    this.placeholder = h('div', { class: 'placeholder' });
+    this.loading = h('div', { class: 'loading-overlay', role: 'status' }, spinner(), h('span', {}, 'Loading…'));
+    this.el = h(
+      'main',
+      { class: 'viewer' },
+      this.header,
+      h('div', { class: 'editor-wrap' }, this.host, this.placeholder, this.loading),
+    );
 
     this.editor = monaco.editor.createDiffEditor(this.host, {
       automaticLayout: true,
@@ -50,7 +57,13 @@ export class Viewer {
       stickyScroll: { enabled: true },
       ...this.editorOptions(opts),
     });
-    this.showPlaceholder('Select a file');
+    this.showPlaceholder('');
+    this.setLoading(true);
+  }
+
+  /** Covers the editor with a spinner while the next content is on its way. */
+  setLoading(loading: boolean) {
+    this.loading.hidden = !loading;
   }
 
   private editorOptions(opts: ViewOptions): monaco.editor.IDiffEditorOptions {
@@ -78,6 +91,7 @@ export class Viewer {
     this.shown = null;
     this.placeholder.textContent = text;
     this.placeholder.hidden = false;
+    this.setLoading(false);
     this.header.replaceChildren();
     this.setModels(null);
   }
@@ -133,6 +147,15 @@ export class Viewer {
    */
   async open(file: ChangedFile, from: string, to: string, keepView = false): Promise<void> {
     const seq = ++this.seq;
+    if (!keepView) this.setLoading(true);
+    try {
+      await this.load(seq, file, from, to, keepView);
+    } finally {
+      if (seq === this.seq) this.setLoading(false);
+    }
+  }
+
+  private async load(seq: number, file: ChangedFile, from: string, to: string, keepView: boolean): Promise<void> {
     const key = `${from}:${to}:${file.oldPath ?? ''}:${file.path}`;
     // A file the selection does not touch is the same on both sides, so one read is enough.
     const [orig, mod] = file.unchanged

@@ -4,7 +4,7 @@ import { api } from './api.ts';
 import { CommitTree } from './commitTree.ts';
 import { Explorer } from './explorer.ts';
 import { Section } from './section.ts';
-import { h, type Child } from './dom.ts';
+import { h, loadingRow, type Child } from './dom.ts';
 import { FileTree } from './fileTree.ts';
 import { diffTarget, rowIds, type DiffTarget, type Selection } from './selection.ts';
 import { Viewer, type ViewOptions } from './viewer.ts';
@@ -173,6 +173,7 @@ const filesPane = pane(
   ],
   [h('div', { class: 'selection' }, selTitle, selDetail), h('div', { class: 'filter-wrap' }, filterInput), fileTree.el],
 );
+for (const tree of [explorer.el, commitTree.el, fileTree.el]) tree.replaceChildren(loadingRow());
 
 const panes = [explorerPane, commitsPane, filesPane];
 /** splitters[i] sits below panes[i] and resizes it. */
@@ -319,7 +320,7 @@ async function loadTree(force: boolean) {
   if (!force && treeRev === rev) return;
   treeRev = rev;
   try {
-    const paths = await api.tree(rev);
+    const paths = await explorerPane.track(api.tree(rev));
     if (target?.to !== rev) return;
     explorer.setPaths(paths, rev === WORKTREE ? 'working tree' : rev.slice(0, 7), !force);
   } catch (err) {
@@ -336,11 +337,13 @@ async function loadFiles(keepView: boolean) {
   if (!target) return;
   selTitle.textContent = target.label;
   selDetail.textContent = target.detail;
+  if (!keepView) viewer.setLoading(true);
   try {
-    const result = await api.files(target.from, target.to);
+    const result = await filesPane.track(api.files(target.from, target.to));
     if (seq !== loadSeq) return;
     files = result;
   } catch (err) {
+    if (seq === loadSeq) viewer.setLoading(false);
     showError(err);
     return;
   }
@@ -371,9 +374,10 @@ async function loadFiles(keepView: boolean) {
 /** With `fetchPr`, a pull request is fetched from the remote again; refreshes on window focus stay local. */
 async function refresh(initial = false, fetchPr = false) {
   try {
-    state = await api.state(fetchPr);
+    state = await commitsPane.track(api.state(fetchPr));
     errorBox.hidden = true;
   } catch (err) {
+    if (initial) viewer.setLoading(false);
     showError(err);
     return;
   }

@@ -1,10 +1,12 @@
-import { h, type Child } from './dom.ts';
+import { h, spinner, type Child } from './dom.ts';
 
 /** Sidebar pane whose title row collapses it to just that row. Buttons in the title keep their own action. */
 export class Section {
   readonly el: HTMLElement;
   readonly title: HTMLElement;
   private twisty: HTMLElement;
+  private busy: HTMLElement;
+  private pending = 0;
   private collapsed: boolean;
   private onToggle: (collapsed: boolean) => void;
 
@@ -19,6 +21,8 @@ export class Section {
     this.collapsed = opts.collapsed;
     this.onToggle = opts.onToggle;
     this.twisty = h('span', { class: 'twisty codicon' });
+    this.busy = spinner();
+    this.busy.hidden = true;
     this.title = h(
       'div',
       {
@@ -37,10 +41,22 @@ export class Section {
       },
       this.twisty,
       h('span', {}, opts.name),
+      this.busy,
       ...(opts.titleExtras ?? []),
     );
     this.el = h('section', { class: `section ${opts.className}` }, this.title, ...opts.body);
     this.apply();
+  }
+
+  /** Shows a spinner in the title until `work` settles; with overlapping calls, until the last one does. */
+  async track<T>(work: Promise<T>): Promise<T> {
+    this.pending++;
+    this.busy.hidden = false;
+    try {
+      return await work;
+    } finally {
+      if (--this.pending === 0) this.busy.hidden = true;
+    }
   }
 
   isCollapsed(): boolean {

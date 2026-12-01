@@ -634,3 +634,69 @@ body.resizing .splitter {
 .placeholder[hidden] {
   display: none;
 }
+
+.loading-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
+  color: var(--text-dim);
+  font-size: 14px;
+  opacity: 0;
+  animation: appear 0s linear 150ms forwards;
+}
+
+.loading-overlay[hidden] {
+  display: none;
+}
+
+/* ---------- loading ---------- */
+
+.codicon.spinner {
+  display: inline-block;
+  flex: none;
+  opacity: 0;
+  animation:
+    spin 1s linear infinite,
+    appear 0s linear 150ms forwards;
+}
+
+.loading-overlay .codicon.spinner {
+  font-size: 20px;
+}
+
+.codicon.spinner[hidden] {
+  display: none;
+}
+
+.empty.loading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes appear {
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .codicon.spinner {
+    animation: appear 0s linear 150ms forwards;
+  }
+}
+
+.section-title .codicon.spinner {
+  font-size: 13px;
+}

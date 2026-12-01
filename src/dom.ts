@@ -23,6 +23,16 @@ export function nodes(children: Child[]): (Node | string)[] {
   return children.filter((c): c is Node | string => c !== null && c !== undefined && c !== false);
 }
 
+/** Spinning loading icon. It fades in after a short delay, so loads that finish quickly show nothing. */
+export function spinner(): HTMLElement {
+  return h('span', { class: 'spinner codicon codicon-loading', 'aria-hidden': 'true' });
+}
+
+/** Placeholder row for a tree whose contents have not arrived yet. */
+export function loadingRow(): HTMLElement {
+  return h('div', { class: 'empty loading', role: 'status' }, spinner(), h('span', {}, 'Loading…'));
+}
+
 export function relativeTime(iso: string): string {
   const sec = (Date.now() - new Date(iso).getTime()) / 1000;
   if (sec < 60) return 'now';
