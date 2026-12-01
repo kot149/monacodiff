@@ -12,8 +12,12 @@ export interface ViewSettings {
   ignoreWhitespace: boolean;
   hideUnchanged: boolean;
   wordWrap: boolean;
-  /** Sidebar width and commit pane height in px; 0 keeps the CSS default. */
+  explorerCollapsed: boolean;
+  commitsCollapsed: boolean;
+  filesCollapsed: boolean;
+  /** Pane sizes in px; 0 keeps the CSS default. */
   sidebarWidth: number;
+  explorerHeight: number;
   commitsHeight: number;
 }
 
@@ -23,7 +27,11 @@ export const DEFAULT_VIEW_SETTINGS: ViewSettings = {
   ignoreWhitespace: false,
   hideUnchanged: false,
   wordWrap: false,
+  explorerCollapsed: false,
+  commitsCollapsed: false,
+  filesCollapsed: false,
   sidebarWidth: 0,
+  explorerHeight: 0,
   commitsHeight: 0,
 };
 
@@ -71,6 +79,8 @@ export interface ChangedFile {
   oldPath?: string;
   additions: number | null;
   deletions: number | null;
+  /** Set on files opened from the explorer that the selected diff does not touch. */
+  unchanged?: boolean;
 }
 
 export type Blob =

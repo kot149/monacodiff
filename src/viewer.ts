@@ -92,7 +92,7 @@ export class Viewer {
   private renderHeader(file: ChangedFile, note = '') {
     this.header.replaceChildren(
       ...nodes([
-        h('span', { class: `status status-${file.status}` }, file.status),
+        file.unchanged ? null : h('span', { class: `status status-${file.status}` }, file.status),
         file.oldPath ? h('span', { class: 'path old' }, file.oldPath) : null,
         file.oldPath ? h('span', { class: 'arrow codicon codicon-arrow-right' }) : null,
         h('span', { class: 'path' }, file.path),
@@ -134,10 +134,13 @@ export class Viewer {
   async open(file: ChangedFile, from: string, to: string, keepView = false): Promise<void> {
     const seq = ++this.seq;
     const key = `${from}:${to}:${file.oldPath ?? ''}:${file.path}`;
-    const [orig, mod] = await Promise.all([
-      file.status === 'A' ? Promise.resolve<Blob>({ kind: 'missing' }) : api.blob(from, file.oldPath ?? file.path),
-      file.status === 'D' ? Promise.resolve<Blob>({ kind: 'missing' }) : api.blob(to, file.path),
-    ]);
+    // A file the selection does not touch is the same on both sides, so one read is enough.
+    const [orig, mod] = file.unchanged
+      ? await api.blob(to, file.path).then((b) => [b, b])
+      : await Promise.all([
+          file.status === 'A' ? Promise.resolve<Blob>({ kind: 'missing' }) : api.blob(from, file.oldPath ?? file.path),
+          file.status === 'D' ? Promise.resolve<Blob>({ kind: 'missing' }) : api.blob(to, file.path),
+        ]);
     if (seq !== this.seq) return;
 
     const original = blobText(orig);
@@ -157,7 +160,13 @@ export class Viewer {
     const originalModel = monaco.editor.createModel(original, undefined, monaco.Uri.from({ scheme: 'original', path: `/${id}/${file.oldPath ?? file.path}` }));
     const modifiedModel = monaco.editor.createModel(modified, undefined, monaco.Uri.from({ scheme: 'modified', path: `/${id}/${file.path}` }));
     this.placeholder.hidden = true;
-    const note = original !== modified ? '' : file.status === 'A' || file.status === 'D' ? 'Empty file' : 'No content changes (mode or rename only)';
+    const note = file.unchanged
+      ? 'Not changed in this selection'
+      : original !== modified
+        ? ''
+        : file.status === 'A' || file.status === 'D'
+          ? 'Empty file'
+          : 'No content changes (mode or rename only)';
     this.renderHeader(file, note);
     this.setModels({ original: originalModel, modified: modifiedModel });
     this.shown = { key, original, modified };

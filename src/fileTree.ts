@@ -1,54 +1,6 @@
 import type { ChangedFile } from '../shared/types.ts';
 import { h } from './dom.ts';
-
-interface DirNode {
-  name: string;
-  path: string;
-  dirs: Map<string, DirNode>;
-  files: ChangedFile[];
-}
-
-const STATUS_TITLE: Record<string, string> = {
-  A: 'Added',
-  M: 'Modified',
-  D: 'Deleted',
-  R: 'Renamed',
-  C: 'Copied',
-  T: 'Type changed',
-  U: 'Unmerged',
-};
-
-function buildTree(files: ChangedFile[]): DirNode {
-  const root: DirNode = { name: '', path: '', dirs: new Map(), files: [] };
-  for (const f of files) {
-    const parts = f.path.split('/');
-    let node = root;
-    for (const part of parts.slice(0, -1)) {
-      let child = node.dirs.get(part);
-      if (!child) {
-        child = { name: part, path: node.path ? `${node.path}/${part}` : part, dirs: new Map(), files: [] };
-        node.dirs.set(part, child);
-      }
-      node = child;
-    }
-    node.files.push(f);
-  }
-  return root;
-}
-
-/** Joins directories that only contain one subdirectory, like VS Code's compact folders. */
-function compact(node: DirNode): DirNode {
-  let n = node;
-  while (n.files.length === 0 && n.dirs.size === 1) {
-    const only = [...n.dirs.values()][0];
-    n = { ...only, name: `${n.name}/${only.name}` };
-  }
-  return n;
-}
-
-function basename(p: string) {
-  return p.slice(p.lastIndexOf('/') + 1);
-}
+import { basename, buildTree, sortedDirs, STATUS_TITLE, type DirNode } from './treeModel.ts';
 
 /** Directory tree of the files changed by the current selection. */
 export class FileTree {
@@ -123,8 +75,8 @@ export class FileTree {
     this.visibleFiles = [];
     const rows: HTMLElement[] = [];
 
-    const walk = (node: DirNode, depth: number) => {
-      const dirs = [...node.dirs.values()].map(compact).sort((a, b) => a.name.localeCompare(b.name));
+    const walk = (node: DirNode<ChangedFile>, depth: number) => {
+      const dirs = sortedDirs(node);
       for (const dir of dirs) {
         const collapsed = this.collapsed.has(dir.path) && !this.filter;
         rows.push(
@@ -183,7 +135,7 @@ export class FileTree {
         );
       }
     };
-    walk(buildTree(files), 0);
+    walk(buildTree(files, (f) => f.path), 0);
 
     if (rows.length === 0) {
       rows.push(h('div', { class: 'empty' }, this.files.length === 0 ? 'No changes' : 'No files match the filter'));

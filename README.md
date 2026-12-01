@@ -23,8 +23,10 @@ With a GitHub pull request URL, it shows the commits and changes of that PR (`ba
 
 View settings (theme, toggles, pane sizes) and remembered clones are stored in `~/.config/monacodiff/settings.json` (`$XDG_CONFIG_HOME` is respected).
 
+- Explorer pane: every file at the end of the selection (the working tree or the newest selected commit), with changed files marked. Opening a file shows its diff, or its content when the selection does not change it.
 - Commits pane: click a row to show its diff, Shift+click (or Shift+↑/↓) to select a contiguous range. The diff runs from the parent of the oldest selected commit to the newest one, or to the working tree when "Uncommitted changes" is in the range. Clicking "Branch changes" selects the whole branch (`base...HEAD`).
 - Files pane: changed files of the selection as a directory tree, with a filter box.
+- Each pane collapses by clicking its title; the lowest open pane takes the remaining height.
 - Keys: `n` / `p` next/previous file, `F7` / `Shift+F7` next/previous change, `r` refresh, `/` filter. The view also refreshes when the window regains focus.
 
 ## Development

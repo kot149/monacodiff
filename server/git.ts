@@ -154,13 +154,13 @@ export class Repo {
       });
   }
 
-  private tree(rev: string): string {
+  private treeish(rev: string): string {
     return rev === EMPTY ? this.emptyTree : rev;
   }
 
   async files(from: string, to: string): Promise<ChangedFile[]> {
     this.assertWorktree(to);
-    const range = to === WORKTREE ? [this.tree(from)] : [this.tree(from), to];
+    const range = to === WORKTREE ? [this.treeish(from)] : [this.treeish(from), to];
     const common = ['diff', '-M', '-z', '--no-color', '--no-ext-diff', '--ignore-submodules=none'];
     const [nameStatus, numstat] = await Promise.all([
       gitText(this.root, [...common, '--name-status', ...range, '--']),
@@ -203,6 +203,18 @@ export class Repo {
     }
 
     return [...files.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  }
+
+  /** Every file path at `rev`; for the working tree, tracked plus untracked but not ignored files. */
+  async tree(rev: string): Promise<string[]> {
+    if (rev === EMPTY) return [];
+    this.assertWorktree(rev);
+    const out =
+      rev === WORKTREE
+        ? await gitText(this.root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'])
+        : await gitText(this.root, ['ls-tree', '-r', '-z', '--name-only', '--full-tree', rev]);
+    const paths = new Set(out.split('\0').filter((p) => p && !p.endsWith('/')));
+    return [...paths].sort();
   }
 
   private async countLines(rel: string): Promise<number | null> {

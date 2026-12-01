@@ -15,6 +15,7 @@ export const api = {
   state: (fetchPr = false) => get<RepoState>('/api/state', fetchPr ? { fetch: '1' } : {}),
   files: (from: string, to: string) => get<ChangedFile[]>('/api/files', { from, to }),
   blob: (rev: string, path: string) => get<Blob>('/api/blob', { rev, path }),
+  tree: (rev: string) => get<string[]>('/api/tree', { rev }),
   settings: () => get<ViewSettings>('/api/settings'),
   saveSettings: async (patch: Partial<ViewSettings>) =>
     parse<ViewSettings>(

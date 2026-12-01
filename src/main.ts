@@ -2,7 +2,9 @@ import './style.css';
 import { DEFAULT_VIEW_SETTINGS, THEMES, WORKTREE, type Theme, type ChangedFile, type RepoState, type ViewSettings } from '../shared/types.ts';
 import { api } from './api.ts';
 import { CommitTree } from './commitTree.ts';
-import { h } from './dom.ts';
+import { Explorer } from './explorer.ts';
+import { Section } from './section.ts';
+import { h, type Child } from './dom.ts';
 import { FileTree } from './fileTree.ts';
 import { diffTarget, rowIds, type DiffTarget, type Selection } from './selection.ts';
 import { Viewer, type ViewOptions } from './viewer.ts';
@@ -18,6 +20,8 @@ let selection: Selection | null = null;
 let target: DiffTarget | null = null;
 let files: ChangedFile[] = [];
 let currentPath: string | null = null;
+let currentFile: ChangedFile | null = null;
+let treeRev: string | null = null;
 let loadSeq = 0;
 
 const commitTree = new CommitTree((sel) => {
@@ -111,20 +115,49 @@ const toolbar = h(
   ),
 );
 
-const commitsSection = h(
-  'section',
-  { class: 'section commits' },
-  h('div', { class: 'section-title' }, h('span', {}, 'Commits'), h('span', { class: 'hint' }, 'Shift+click to select a range')),
-  commitTree.el,
+const explorer = new Explorer((path) => openPath(path));
+
+type PaneKey = 'explorer' | 'commits' | 'files';
+
+function pane(key: PaneKey, name: string, titleExtras: Child[], body: Child[]): Section {
+  const collapsedKey = `${key}Collapsed` as const;
+  return new Section({
+    name,
+    className: key,
+    collapsed: options[collapsedKey],
+    titleExtras,
+    body,
+    onToggle: (collapsed) => {
+      options[collapsedKey] = collapsed;
+      saveSettings({ [collapsedKey]: collapsed });
+      updateLayout();
+      if (key === 'explorer' && !collapsed) {
+        explorer.scrollToCurrent();
+        void loadTree(false);
+      }
+    },
+  });
+}
+
+const explorerPane = pane(
+  'explorer',
+  'Explorer',
+  [
+    explorer.meta,
+    h('span', { class: 'spacer' }),
+    h(
+      'button',
+      { class: 'icon-button small', title: 'Collapse folders', onclick: () => explorer.collapseFolders() },
+      h('span', { class: 'codicon codicon-collapse-all' }),
+    ),
+  ],
+  [explorer.el],
 );
-const filesSection = h(
-  'section',
-  { class: 'section files' },
-  h('div', { class: 'selection' }, selTitle, selDetail),
-  h(
-    'div',
-    { class: 'section-title' },
-    h('span', {}, 'Files'),
+const commitsPane = pane('commits', 'Commits', [h('span', { class: 'hint' }, 'Shift+click to select a range')], [commitTree.el]);
+const filesPane = pane(
+  'files',
+  'Files',
+  [
     fileSummary,
     h('span', { class: 'spacer' }),
     h(
@@ -137,13 +170,28 @@ const filesSection = h(
       { class: 'icon-button small', title: 'Collapse all', onclick: () => fileTree.setAllCollapsed(true) },
       h('span', { class: 'codicon codicon-collapse-all' }),
     ),
-  ),
-  h('div', { class: 'filter-wrap' }, filterInput),
-  fileTree.el,
+  ],
+  [h('div', { class: 'selection' }, selTitle, selDetail), h('div', { class: 'filter-wrap' }, filterInput), fileTree.el],
 );
-const hSplitter = h('div', { class: 'splitter horizontal', role: 'separator', 'aria-orientation': 'horizontal' });
-const sidebar = h('aside', { class: 'sidebar' }, commitsSection, hSplitter, filesSection);
+
+const panes = [explorerPane, commitsPane, filesPane];
+/** splitters[i] sits below panes[i] and resizes it. */
+const splitters = [0, 1].map(() => h('div', { class: 'splitter horizontal', role: 'separator', 'aria-orientation': 'horizontal' }));
+const sidebar = h('aside', { class: 'sidebar' }, panes[0].el, splitters[0], panes[1].el, splitters[1], panes[2].el);
 const vSplitter = h('div', { class: 'splitter vertical', role: 'separator', 'aria-orientation': 'vertical' });
+
+/**
+ * The lowest open pane takes the remaining height; the others keep their own height.
+ * A splitter is shown only below an open pane that has the filling pane somewhere under it.
+ */
+function updateLayout() {
+  const fill = panes.map((p) => !p.isCollapsed()).lastIndexOf(true);
+  panes.forEach((p, i) => p.el.classList.toggle('fill', i === fill));
+  splitters.forEach((sp, i) => {
+    sp.hidden = panes[i].isCollapsed() || i >= fill;
+  });
+}
+updateLayout();
 
 document.querySelector('#app')!.replaceChildren(
   h('header', { class: 'topbar' }, h('span', { class: 'codicon codicon-diff app-icon' }), repoTitle, prLink, branchTitle, h('span', { class: 'spacer' }), toolbar),
@@ -153,7 +201,7 @@ document.querySelector('#app')!.replaceChildren(
 
 function dragResize(
   handle: HTMLElement,
-  key: 'sidebarWidth' | 'commitsHeight',
+  key: 'sidebarWidth' | 'explorerHeight' | 'commitsHeight',
   apply: (px: number) => void,
   measure: (e: PointerEvent) => number,
 ) {
@@ -181,11 +229,23 @@ dragResize(
   (px) => sidebar.style.setProperty('width', `${Math.min(Math.max(px, 200), window.innerWidth - 300)}px`),
   (e) => e.clientX,
 );
+/** Height a pane may take while the other open panes keep at least 80px each. */
+function maxPaneHeight(i: number): number {
+  const others = panes.reduce((n, p, j) => (j === i ? n : n + (p.isCollapsed() ? p.el.offsetHeight : 80)), 0);
+  return sidebar.clientHeight - others;
+}
+
 dragResize(
-  hSplitter,
+  splitters[0],
+  'explorerHeight',
+  (px) => explorerPane.el.style.setProperty('height', `${Math.min(Math.max(px, 80), maxPaneHeight(0))}px`),
+  (e) => e.clientY - explorerPane.el.getBoundingClientRect().top,
+);
+dragResize(
+  splitters[1],
   'commitsHeight',
-  (px) => commitsSection.style.setProperty('height', `${Math.min(Math.max(px, 80), sidebar.clientHeight - 120)}px`),
-  (e) => e.clientY - sidebar.getBoundingClientRect().top,
+  (px) => commitsPane.el.style.setProperty('height', `${Math.min(Math.max(px, 80), maxPaneHeight(1))}px`),
+  (e) => e.clientY - commitsPane.el.getBoundingClientRect().top,
 );
 
 const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
@@ -239,9 +299,33 @@ function validSelection(s: RepoState, sel: Selection | null): sel is Selection {
 function openFile(file: ChangedFile, keepView = false) {
   if (!target) return;
   currentPath = file.path;
+  currentFile = file;
   fileTree.setCurrent(file.path);
+  // Periodic refreshes reopen the same file; revealing again would undo the user's scrolling in the explorer.
+  if (!keepView) explorer.reveal(file.path);
   writeHash();
   viewer.open(file, target.from, target.to, keepView).catch(showError);
+}
+
+/** Opens a path picked in the explorer: its diff when the selection changes it, otherwise its content. */
+function openPath(path: string) {
+  openFile(files.find((f) => f.path === path) ?? { status: 'M', path, additions: null, deletions: null, unchanged: true });
+}
+
+/** Loads the explorer's file list for the selection's end revision; commit trees never change, so only the working tree is reloaded. */
+async function loadTree(force: boolean) {
+  if (!target || explorerPane.isCollapsed()) return;
+  const rev = target.to;
+  if (!force && treeRev === rev) return;
+  treeRev = rev;
+  try {
+    const paths = await api.tree(rev);
+    if (target?.to !== rev) return;
+    explorer.setPaths(paths, rev === WORKTREE ? 'working tree' : rev.slice(0, 7), !force);
+  } catch (err) {
+    treeRev = null;
+    showError(err);
+  }
 }
 
 async function loadFiles(keepView: boolean) {
@@ -269,8 +353,12 @@ async function loadFiles(keepView: boolean) {
     h('span', { class: 'del' }, `−${dels}`),
   );
 
-  const keep = files.find((f) => f.path === currentPath);
-  fileTree.setFiles(files, keep?.path ?? null);
+  explorer.setChanges(files);
+  void loadTree(keepView && target.to === WORKTREE);
+
+  // A file opened from the explorer stays open when the selection does not change it.
+  const keep = files.find((f) => f.path === currentPath) ?? (currentFile?.unchanged && currentFile.path === currentPath ? currentFile : undefined);
+  fileTree.setFiles(files, keep && !keep.unchanged ? keep.path : null);
   const next = keep ?? fileTree.order()[0];
   if (next) openFile(next, keepView && !!keep);
   else {
@@ -308,6 +396,7 @@ async function refresh(initial = false, fetchPr = false) {
     const fromHash = readHash();
     selection = validSelection(state, fromHash.sel) ? fromHash.sel : defaultSelection(state);
     currentPath = fromHash.file;
+    currentFile = fromHash.file ? { status: 'M', path: fromHash.file, additions: null, deletions: null, unchanged: true } : null;
   } else if (!validSelection(state, selection)) {
     selection = defaultSelection(state);
   }
@@ -318,7 +407,7 @@ async function refresh(initial = false, fetchPr = false) {
 // ---------- keyboard & lifecycle ----------
 
 document.addEventListener('keydown', (e) => {
-  const t = e.target as HTMLElement;
+  const t = e.target instanceof HTMLElement ? e.target : document.body;
   if (t.closest('.monaco-editor') || t instanceof HTMLInputElement) {
     if (e.key === 'Escape' && t === filterInput) {
       filterInput.value = '';

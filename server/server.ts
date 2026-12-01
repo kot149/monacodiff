@@ -110,6 +110,8 @@ export function createAppServer(opts: ServerOptions): Server {
           return sendJson(res, 200, await repo.state({ base: opts.base, maxCommits: opts.maxCommits, pr: opts.pr }));
         case '/api/files':
           return sendJson(res, 200, await repo.files(rev(q.get('from'), [EMPTY]), rev(q.get('to'), [WORKTREE])));
+        case '/api/tree':
+          return sendJson(res, 200, await repo.tree(rev(q.get('rev'), [EMPTY, WORKTREE])));
         case '/api/blob': {
           const p = q.get('path');
           if (!p) throw new HttpError(400, 'missing path');

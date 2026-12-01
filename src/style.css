@@ -261,16 +261,42 @@ body.resizing .splitter {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  flex: none;
 }
 
+.section.fill {
+  flex: 1 1 0;
+  height: auto !important;
+}
+
+.section.collapsed {
+  height: auto !important;
+}
+
+.section.collapsed > :not(.section-title) {
+  display: none;
+}
+
+.section.explorer,
 .section.commits {
-  height: 40%;
-  flex-shrink: 0;
+  height: 30%;
 }
 
-.section.files {
-  flex: 1;
+.splitter[hidden] {
+  display: none;
 }
+
+.section-title.collapsible {
+  padding-left: 4px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.section-title.collapsible:focus-visible {
+  outline: 1px solid var(--sel-edge);
+  outline-offset: -1px;
+}
+
 
 .section-title {
   display: flex;
@@ -498,6 +524,38 @@ body.resizing .splitter {
 
 .status-R,
 .status-C {
+  color: var(--ren);
+}
+
+.status.trailing {
+  margin-left: auto;
+  padding-left: 6px;
+}
+
+.row.dir.changed .label {
+  color: var(--mod);
+}
+
+.dot {
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--mod);
+  flex-shrink: 0;
+}
+
+.status-row-A .label {
+  color: var(--add);
+}
+
+.status-row-M .label,
+.status-row-T .label {
+  color: var(--mod);
+}
+
+.status-row-R .label,
+.status-row-C .label {
   color: var(--ren);
 }
 
