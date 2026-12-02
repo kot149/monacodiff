@@ -119,7 +119,7 @@ const toolbar = h(
 
 const explorer = new Explorer((path) => openPath(path), fileMenu);
 
-type PaneKey = 'explorer' | 'commits' | 'files';
+type PaneKey = 'explorer' | 'commits' | 'changes';
 
 function pane(key: PaneKey, name: string, titleExtras: Child[], body: Child[]): Section {
   const collapsedKey = `${key}Collapsed` as const;
@@ -156,9 +156,9 @@ const explorerPane = pane(
   [explorer.el],
 );
 const commitsPane = pane('commits', 'Commits', [h('span', { class: 'hint' }, 'Shift+click to select a range')], [commitTree.el]);
-const filesPane = pane(
-  'files',
-  'Files',
+const changesPane = pane(
+  'changes',
+  'Changes',
   [
     fileSummary,
     h('span', { class: 'spacer' }),
@@ -177,7 +177,7 @@ const filesPane = pane(
 );
 for (const tree of [explorer.el, commitTree.el, fileTree.el]) tree.replaceChildren(loadingRow());
 
-const panes = [explorerPane, commitsPane, filesPane];
+const panes = [explorerPane, commitsPane, changesPane];
 /** splitters[i] sits below panes[i] and resizes it. */
 const splitters = [0, 1].map(() => h('div', { class: 'splitter horizontal', role: 'separator', 'aria-orientation': 'horizontal' }));
 const sidebar = h('aside', { class: 'sidebar' }, panes[0].el, splitters[0], panes[1].el, splitters[1], panes[2].el);
@@ -341,7 +341,7 @@ async function loadFiles(keepView: boolean) {
   selDetail.textContent = target.detail;
   if (!keepView) viewer.setLoading(true);
   try {
-    const result = await filesPane.track(api.files(target.from, target.to));
+    const result = await changesPane.track(api.files(target.from, target.to));
     if (seq !== loadSeq) return;
     files = result;
   } catch (err) {

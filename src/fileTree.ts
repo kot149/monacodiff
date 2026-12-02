@@ -18,7 +18,7 @@ export class FileTree {
   constructor(onOpen: (file: ChangedFile) => void, menuItems: (path: string) => CopyItem[]) {
     this.onOpen = onOpen;
     this.menuItems = menuItems;
-    this.el = h('div', { class: 'tree', tabindex: 0, role: 'tree', 'aria-label': 'Changed files' });
+    this.el = h('div', { class: 'tree', tabindex: 0, role: 'tree', 'aria-label': 'Changes' });
     this.el.addEventListener('keydown', (e) => this.onKey(e));
   }
 

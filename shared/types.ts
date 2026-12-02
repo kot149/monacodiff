@@ -14,7 +14,7 @@ export interface ViewSettings {
   wordWrap: boolean;
   explorerCollapsed: boolean;
   commitsCollapsed: boolean;
-  filesCollapsed: boolean;
+  changesCollapsed: boolean;
   /** Pane sizes in px; 0 keeps the CSS default. */
   sidebarWidth: number;
   explorerHeight: number;
@@ -29,7 +29,7 @@ export const DEFAULT_VIEW_SETTINGS: ViewSettings = {
   wordWrap: false,
   explorerCollapsed: false,
   commitsCollapsed: false,
-  filesCollapsed: false,
+  changesCollapsed: false,
   sidebarWidth: 0,
   explorerHeight: 0,
   commitsHeight: 0,
