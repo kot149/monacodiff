@@ -107,6 +107,7 @@ export class CommitTree {
 
     if (state.commits.length > 0) {
       const groupLabel = state.pr ? `Pull request #${state.pr.number}` : state.base ? 'Branch changes' : state.head ? 'Recent commits' : 'Commits';
+      const range = state.pr ? `${state.pr.baseRefName}..${state.pr.headRefName}` : state.base ? `${state.base}..HEAD` : 'HEAD';
       rows.push(
         h(
           'div',
@@ -132,7 +133,7 @@ export class CommitTree {
           }),
           h('span', { class: 'icon codicon codicon-git-branch' }),
           h('span', { class: 'label' }, groupLabel),
-          h('span', { class: 'meta' }, state.pr ? `${state.pr.baseRefName}..${state.pr.headRefName}` : state.base ? `${state.base}..HEAD` : 'HEAD'),
+          h('span', { class: 'meta', title: range }, range),
           h('span', { class: 'count' }, String(state.commits.length) + (state.truncated ? '+' : '')),
         ),
       );
