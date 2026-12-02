@@ -1,4 +1,5 @@
 import type { ChangedFile } from '../shared/types.ts';
+import { showCopyMenu, type CopyItem } from './contextMenu.ts';
 import { h } from './dom.ts';
 import { basename, buildTree, sortedDirs, STATUS_TITLE, type DirNode } from './treeModel.ts';
 
@@ -27,9 +28,12 @@ export class Explorer {
   private focusKey: string | null = null;
   private rows: Row[] = [];
   private onOpen: (path: string) => void;
+  private menuItems: (path: string) => CopyItem[];
 
-  constructor(onOpen: (path: string) => void) {
+  /** `menuItems` lists the context menu entries for a file or folder path. */
+  constructor(onOpen: (path: string) => void, menuItems: (path: string) => CopyItem[]) {
     this.onOpen = onOpen;
+    this.menuItems = menuItems;
     this.meta = h('span', { class: 'summary' });
     this.tree = h('div', { class: 'tree', tabindex: 0, role: 'tree', 'aria-label': 'Repository files' });
     this.tree.addEventListener('keydown', (e) => this.onKey(e));
@@ -140,7 +144,9 @@ export class Explorer {
               'aria-expanded': String(open),
               style: `--depth:${depth}`,
               title: dir.path,
+              oncontextmenu: (e: MouseEvent) => showCopyMenu(e, this.menuItems(dir.path)),
               onmousedown: (e: MouseEvent) => {
+                if (e.button !== 0) return;
                 e.preventDefault();
                 this.tree.focus();
                 this.focusKey = key;
@@ -169,7 +175,9 @@ export class Explorer {
               style: `--depth:${depth}`,
               'data-path': path,
               title: path,
+              oncontextmenu: (e: MouseEvent) => showCopyMenu(e, this.menuItems(path)),
               onmousedown: (e: MouseEvent) => {
+                if (e.button !== 0) return;
                 e.preventDefault();
                 this.tree.focus();
                 this.focusKey = key;

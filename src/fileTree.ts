@@ -1,4 +1,5 @@
 import type { ChangedFile } from '../shared/types.ts';
+import { showCopyMenu, type CopyItem } from './contextMenu.ts';
 import { h } from './dom.ts';
 import { basename, buildTree, sortedDirs, STATUS_TITLE, type DirNode } from './treeModel.ts';
 
@@ -11,9 +12,12 @@ export class FileTree {
   private collapsed = new Set<string>();
   private visibleFiles: ChangedFile[] = [];
   private onOpen: (file: ChangedFile) => void;
+  private menuItems: (path: string) => CopyItem[];
 
-  constructor(onOpen: (file: ChangedFile) => void) {
+  /** `menuItems` lists the context menu entries for a file or folder path. */
+  constructor(onOpen: (file: ChangedFile) => void, menuItems: (path: string) => CopyItem[]) {
     this.onOpen = onOpen;
+    this.menuItems = menuItems;
     this.el = h('div', { class: 'tree', tabindex: 0, role: 'tree', 'aria-label': 'Changed files' });
     this.el.addEventListener('keydown', (e) => this.onKey(e));
   }
@@ -88,7 +92,9 @@ export class FileTree {
               'aria-expanded': String(!collapsed),
               style: `--depth:${depth}`,
               title: dir.path,
+              oncontextmenu: (e: MouseEvent) => showCopyMenu(e, this.menuItems(dir.path)),
               onmousedown: (e: MouseEvent) => {
+                if (e.button !== 0) return;
                 e.preventDefault();
                 if (collapsed) this.collapsed.delete(dir.path);
                 else this.collapsed.add(dir.path);
@@ -114,7 +120,9 @@ export class FileTree {
               style: `--depth:${depth}`,
               'data-path': f.path,
               title: f.oldPath ? `${f.oldPath} → ${f.path}` : f.path,
+              oncontextmenu: (e: MouseEvent) => showCopyMenu(e, this.menuItems(f.path)),
               onmousedown: (e: MouseEvent) => {
+                if (e.button !== 0) return;
                 e.preventDefault();
                 this.el.focus();
                 this.onOpen(f);

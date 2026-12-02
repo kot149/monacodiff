@@ -1,6 +1,21 @@
 import { WORKTREE, type RepoState } from '../shared/types.ts';
+import { showCopyMenu, type CopyItem } from './contextMenu.ts';
 import { h, relativeTime } from './dom.ts';
 import { rowIds, selectedRange, type RowId, type Selection } from './selection.ts';
+
+/** Copy items for the branch being viewed and the branch it is compared against. */
+export function branchItems(state: RepoState): CopyItem[] {
+  if (state.pr) {
+    return [
+      { label: 'Copy branch name', text: state.pr.headRefName },
+      { label: 'Copy base branch name', text: state.pr.baseRefName },
+    ];
+  }
+  const items: CopyItem[] = [];
+  if (state.branch) items.push({ label: 'Copy branch name', text: state.branch });
+  if (state.base) items.push({ label: 'Copy base branch name', text: state.base });
+  return items;
+}
 
 /** Commit list on the left: the working tree row and a collapsible group of commits, selectable as a contiguous range. */
 export class CommitTree {
@@ -86,6 +101,7 @@ export class CommitTree {
         .join(' ');
     };
     const onRowClick = (id: RowId) => (e: MouseEvent) => {
+      if (e.button !== 0) return;
       e.preventDefault();
       this.el.focus();
       this.select(id, e.shiftKey);
@@ -117,14 +133,17 @@ export class CommitTree {
             'aria-expanded': String(!this.collapsed),
             title: 'Click: select all commits / Shift+click: extend selection',
             onmousedown: (e: MouseEvent) => {
+              if (e.button !== 0) return;
               e.preventDefault();
               this.el.focus();
               this.selectGroup(e.shiftKey);
             },
+            oncontextmenu: (e: MouseEvent) => showCopyMenu(e, branchItems(state)),
           },
           h('span', {
             class: `twisty codicon codicon-chevron-${this.collapsed ? 'right' : 'down'}`,
             onmousedown: (e: MouseEvent) => {
+              if (e.button !== 0) return;
               e.stopPropagation();
               e.preventDefault();
               this.collapsed = !this.collapsed;
@@ -147,6 +166,11 @@ export class CommitTree {
                 role: 'treeitem',
                 title: `${c.sha}\n${c.author} · ${new Date(c.date).toLocaleString()}\n\n${c.subject}`,
                 onmousedown: onRowClick(c.sha),
+                oncontextmenu: (e: MouseEvent) =>
+                  showCopyMenu(e, [
+                    { label: 'Copy commit hash', text: c.sha },
+                    { label: 'Copy commit message', text: c.message },
+                  ]),
               },
               h('span', { class: 'twisty' }),
               h('span', { class: 'icon codicon codicon-git-commit' }),

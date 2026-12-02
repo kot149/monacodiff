@@ -187,7 +187,7 @@ export class Repo {
 
   private async log(range: string, max: number): Promise<Commit[]> {
     const out = await gitOk(this.root, [
-      'log', '--first-parent', `-n${max}`, '--format=%H%x1f%h%x1f%P%x1f%an%x1f%aI%x1f%s%x1e', range, '--',
+      'log', '--first-parent', `-n${max}`, '--format=%H%x1f%h%x1f%P%x1f%an%x1f%aI%x1f%s%x1f%B%x1e', range, '--',
     ]);
     if (!out) return [];
     return out
@@ -195,8 +195,8 @@ export class Repo {
       .map((s) => s.trim())
       .filter(Boolean)
       .map((rec) => {
-        const [sha, short, parents, author, date, subject] = rec.split('\x1f');
-        return { sha, short, parents: parents ? parents.split(' ') : [], author, date, subject };
+        const [sha, short, parents, author, date, subject, message] = rec.split('\x1f');
+        return { sha, short, parents: parents ? parents.split(' ') : [], author, date, subject, message: message.trim() };
       });
   }
 

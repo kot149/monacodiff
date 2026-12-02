@@ -39,6 +39,8 @@ export interface Commit {
   sha: string;
   short: string;
   subject: string;
+  /** Full commit message: the subject line followed by the body. */
+  message: string;
   author: string;
   date: string;
   parents: string[];

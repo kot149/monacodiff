@@ -1,5 +1,6 @@
 import type { Blob, ChangedFile } from '../shared/types.ts';
 import { api } from './api.ts';
+import { showCopyMenu, type CopyItem } from './contextMenu.ts';
 import { h, nodes, spinner } from './dom.ts';
 import { monaco } from './monaco.ts';
 
@@ -62,8 +63,11 @@ export class Viewer {
   private seq = 0;
   private modelSeq = 0;
   private shown: { key: string; original: string; modified: string } | null = null;
+  private menuItems: (path: string) => CopyItem[];
 
-  constructor(opts: ViewOptions) {
+  /** `menuItems` lists the context menu entries for the file paths in the header. */
+  constructor(opts: ViewOptions, menuItems: (path: string) => CopyItem[]) {
+    this.menuItems = menuItems;
     this.header = h('div', { class: 'viewer-header' });
     this.host = h('div', { class: 'editor-host' });
     this.placeholder = h('div', { class: 'placeholder' });
@@ -138,9 +142,11 @@ export class Viewer {
     this.header.replaceChildren(
       ...nodes([
         file.unchanged ? null : h('span', { class: `status status-${file.status}` }, file.status),
-        file.oldPath ? h('span', { class: 'path old' }, file.oldPath) : null,
+        file.oldPath
+          ? h('span', { class: 'path old', oncontextmenu: (e: MouseEvent) => showCopyMenu(e, this.menuItems(file.oldPath!)) }, file.oldPath)
+          : null,
         file.oldPath ? h('span', { class: 'arrow codicon codicon-arrow-right' }) : null,
-        h('span', { class: 'path' }, file.path),
+        h('span', { class: 'path', oncontextmenu: (e: MouseEvent) => showCopyMenu(e, this.menuItems(file.path)) }, file.path),
         copyButton(file.path),
         h(
           'span',

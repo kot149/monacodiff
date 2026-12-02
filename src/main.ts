@@ -1,7 +1,8 @@
 import './style.css';
 import { DEFAULT_VIEW_SETTINGS, THEMES, WORKTREE, type Theme, type ChangedFile, type RepoState, type ViewSettings } from '../shared/types.ts';
 import { api } from './api.ts';
-import { CommitTree } from './commitTree.ts';
+import { branchItems, CommitTree } from './commitTree.ts';
+import { pathItems, showCopyMenu } from './contextMenu.ts';
 import { Explorer } from './explorer.ts';
 import { Section } from './section.ts';
 import { h, loadingRow, type Child } from './dom.ts';
@@ -28,13 +29,14 @@ const commitTree = new CommitTree((sel) => {
   selection = sel;
   void loadFiles(false);
 });
-const fileTree = new FileTree((file) => openFile(file));
-const viewer = new Viewer(options);
+const fileMenu = (path: string) => pathItems(state?.root, path);
+const fileTree = new FileTree((file) => openFile(file), fileMenu);
+const viewer = new Viewer(options, fileMenu);
 
 // ---------- layout ----------
 
 const repoTitle = h('span', { class: 'repo' });
-const branchTitle = h('span', { class: 'branch' });
+const branchTitle = h('span', { class: 'branch', oncontextmenu: (e: MouseEvent) => state && showCopyMenu(e, branchItems(state)) });
 const prLink = h('a', { class: 'pr-link', target: '_blank', rel: 'noreferrer', hidden: true });
 const errorBox = h('div', { class: 'error', hidden: true });
 const selTitle = h('div', { class: 'sel-title' });
@@ -115,7 +117,7 @@ const toolbar = h(
   ),
 );
 
-const explorer = new Explorer((path) => openPath(path));
+const explorer = new Explorer((path) => openPath(path), fileMenu);
 
 type PaneKey = 'explorer' | 'commits' | 'files';
 
