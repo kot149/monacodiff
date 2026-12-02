@@ -37,6 +37,12 @@ In an [Orca](https://github.com/stablyai/orca) terminal, this opens the page in 
 monacodiff --no-open | while IFS= read -r l; do printf '%s\n' "$l"; case $l in *http://127.0.0.1:*) orca tab create --url "${l##* }" >/dev/null;; esac; done
 ```
 
+This zsh variant runs the server in the background, focuses the new tab, and closes the terminal tab. The server stops when the browser tab is closed:
+
+```zsh
+(l=$(mktemp); monacodiff --no-open >$l 2>&1 &| p=$!; until u=$(grep -o 'http://127\.0\.0\.1:[0-9]*/' $l); do kill -0 $p 2>/dev/null || { cat $l; rm -f $l; exit 1; }; sleep 0.1; done; g=$(orca tab create --url $u --json | jq -r .result.browserPageId); orca tab switch --page $g --focus >/dev/null; { while [[ $(orca tab list --json) == *$g* ]]; do sleep 2; done; kill $p; rm -f $l; } >/dev/null 2>&1 &|) && orca terminal close --terminal $ORCA_TERMINAL_HANDLE --tab >/dev/null
+```
+
 ## Development
 
 ```sh
