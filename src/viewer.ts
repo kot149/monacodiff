@@ -20,6 +20,37 @@ function blobNote(blob: Blob): string {
   return '';
 }
 
+/** Button that copies `text` and shows a check mark for a moment once the copy succeeds. */
+function copyButton(text: string): HTMLButtonElement {
+  const icon = h('span', { class: 'codicon codicon-copy' });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const button = h(
+    'button',
+    {
+      class: 'icon-button small copy-path',
+      title: 'Copy path',
+      onclick: async () => {
+        try {
+          await navigator.clipboard.writeText(text);
+        } catch {
+          return;
+        }
+        icon.className = 'codicon codicon-check';
+        button.classList.add('copied');
+        button.title = 'Copied';
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          icon.className = 'codicon codicon-copy';
+          button.classList.remove('copied');
+          button.title = 'Copy path';
+        }, 1500);
+      },
+    },
+    icon,
+  );
+  return button;
+}
+
 /** Monaco diff editor for one file, plus the header and the placeholder shown when nothing can be diffed. */
 export class Viewer {
   readonly el: HTMLElement;
@@ -110,15 +141,7 @@ export class Viewer {
         file.oldPath ? h('span', { class: 'path old' }, file.oldPath) : null,
         file.oldPath ? h('span', { class: 'arrow codicon codicon-arrow-right' }) : null,
         h('span', { class: 'path' }, file.path),
-        h(
-          'button',
-          {
-            class: 'icon-button small copy-path',
-            title: 'Copy path',
-            onclick: () => navigator.clipboard?.writeText(file.path),
-          },
-          h('span', { class: 'codicon codicon-copy' }),
-        ),
+        copyButton(file.path),
         h(
           'span',
           { class: 'stat' },

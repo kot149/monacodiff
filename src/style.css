@@ -597,6 +597,10 @@ body.resizing .splitter {
   color: var(--text-dim);
 }
 
+.viewer-header .copy-path.copied {
+  color: var(--add);
+}
+
 .viewer-header .path.old {
   color: var(--text-dim);
 }
