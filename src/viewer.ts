@@ -111,6 +111,15 @@ export class Viewer {
         file.oldPath ? h('span', { class: 'arrow codicon codicon-arrow-right' }) : null,
         h('span', { class: 'path' }, file.path),
         h(
+          'button',
+          {
+            class: 'icon-button small copy-path',
+            title: 'Copy path',
+            onclick: () => navigator.clipboard?.writeText(file.path),
+          },
+          h('span', { class: 'codicon codicon-copy' }),
+        ),
+        h(
           'span',
           { class: 'stat' },
           file.additions ? h('span', { class: 'add' }, `+${file.additions}`) : null,
@@ -127,15 +136,6 @@ export class Viewer {
           'button',
           { class: 'icon-button', title: 'Next change (F7)', onclick: () => this.goToDiff('next') },
           h('span', { class: 'codicon codicon-arrow-down' }),
-        ),
-        h(
-          'button',
-          {
-            class: 'icon-button',
-            title: 'Copy path',
-            onclick: () => navigator.clipboard?.writeText(file.path),
-          },
-          h('span', { class: 'codicon codicon-copy' }),
         ),
       ]),
     );

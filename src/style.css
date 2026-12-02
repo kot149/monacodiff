@@ -592,6 +592,11 @@ body.resizing .splitter {
   text-overflow: ellipsis;
 }
 
+.viewer-header .copy-path {
+  flex-shrink: 0;
+  color: var(--text-dim);
+}
+
 .viewer-header .path.old {
   color: var(--text-dim);
 }
