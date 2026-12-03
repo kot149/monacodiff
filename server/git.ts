@@ -277,7 +277,7 @@ export class Repo {
     let buf: Buffer;
     if (rev === WORKTREE) {
       const abs = path.resolve(this.root, rel);
-      if (abs !== this.root && !abs.startsWith(this.root + path.sep)) throw new GitError(`path outside repository: ${rel}`);
+      if (abs !== this.root && !abs.startsWith(path.join(this.root, path.sep))) throw new GitError(`path outside repository: ${rel}`);
       let st;
       try {
         st = await lstat(abs);
@@ -287,7 +287,7 @@ export class Repo {
       if (st.isSymbolicLink()) return { kind: 'text', text: await readlink(abs) };
       if (!st.isFile()) return { kind: 'missing' };
       const real = await realpath(abs);
-      if (!real.startsWith((await realpath(this.root)) + path.sep)) throw new GitError(`path outside repository: ${rel}`);
+      if (!real.startsWith(path.join(await realpath(this.root), path.sep))) throw new GitError(`path outside repository: ${rel}`);
       if (st.size > MAX_BLOB_BYTES) return { kind: 'tooLarge', size: st.size };
       buf = await readFile(abs);
     } else {
