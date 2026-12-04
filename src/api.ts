@@ -19,6 +19,10 @@ export const api = {
   settings: () => get<ViewSettings>('/api/settings'),
   saveSettings: async (patch: Partial<ViewSettings>) =>
     parse<ViewSettings>(
-      await fetch('/api/settings', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(patch) }),
+      await fetch('/api/settings', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(patch),
+      }),
     ),
 };

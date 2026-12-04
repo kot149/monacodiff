@@ -1,7 +1,15 @@
 import { execFile } from 'node:child_process';
 import { lstat, readFile, readlink, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { EMPTY, WORKTREE, type Blob, type ChangedFile, type Commit, type FileStatus, type RepoState } from '../shared/types.ts';
+import {
+  EMPTY,
+  WORKTREE,
+  type Blob,
+  type ChangedFile,
+  type Commit,
+  type FileStatus,
+  type RepoState,
+} from '../shared/types.ts';
 import type { PrSession } from './pr.ts';
 
 const EMPTY_TREE_SHA1 = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
@@ -62,10 +70,16 @@ export class Repo {
 
   /** The candidate ref with the fewest commits between it and HEAD, preferring ancestors of HEAD. */
   async detectBase(): Promise<string> {
-    const defaultBase = (await gitOk(this.root, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'])) || 'origin/main';
+    const defaultBase =
+      (await gitOk(this.root, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'])) || 'origin/main';
     const current = await gitOk(this.root, ['rev-parse', '--abbrev-ref', 'HEAD']);
     const refs = await gitOk(this.root, [
-      'for-each-ref', '--sort=-committerdate', '--count=50', '--format=%(refname:short)', 'refs/heads', 'refs/remotes/origin',
+      'for-each-ref',
+      '--sort=-committerdate',
+      '--count=50',
+      '--format=%(refname:short)',
+      'refs/heads',
+      'refs/remotes/origin',
     ]);
     const candidates = [defaultBase, ...(refs ? refs.split('\n') : [])];
 
@@ -109,8 +123,11 @@ export class Repo {
 
   private async lookupPrBase(branch: string): Promise<string | null> {
     const out = await new Promise<string | null>((resolve) => {
-      execFile('gh', ['pr', 'view', branch, '--json', 'baseRefName,state'], { cwd: this.root, timeout: 15_000 }, (err, stdout) =>
-        resolve(err ? null : stdout.toString()),
+      execFile(
+        'gh',
+        ['pr', 'view', branch, '--json', 'baseRefName,state'],
+        { cwd: this.root, timeout: 15_000 },
+        (err, stdout) => resolve(err ? null : stdout.toString()),
       );
     });
     let view: { baseRefName?: string; state?: string };
@@ -187,7 +204,12 @@ export class Repo {
 
   private async log(range: string, max: number): Promise<Commit[]> {
     const out = await gitOk(this.root, [
-      'log', '--first-parent', `-n${max}`, '--format=%H%x1f%h%x1f%P%x1f%an%x1f%aI%x1f%s%x1f%B%x1e', range, '--',
+      'log',
+      '--first-parent',
+      `-n${max}`,
+      '--format=%H%x1f%h%x1f%P%x1f%an%x1f%aI%x1f%s%x1f%B%x1e',
+      range,
+      '--',
     ]);
     if (!out) return [];
     return out
@@ -196,7 +218,15 @@ export class Repo {
       .filter(Boolean)
       .map((rec) => {
         const [sha, short, parents, author, date, subject, message] = rec.split('\x1f');
-        return { sha, short, parents: parents ? parents.split(' ') : [], author, date, subject, message: message.trim() };
+        return {
+          sha,
+          short,
+          parents: parents ? parents.split(' ') : [],
+          author,
+          date,
+          subject,
+          message: message.trim(),
+        };
       });
   }
 
@@ -215,7 +245,7 @@ export class Repo {
 
     const files = new Map<string, ChangedFile>();
     const ns = nameStatus.split('\0');
-    for (let i = 0; i < ns.length - 1; ) {
+    for (let i = 0; i < ns.length - 1;) {
       const code = ns[i++];
       const status = code[0] as FileStatus;
       if (status === 'R' || status === 'C') {
@@ -229,7 +259,7 @@ export class Repo {
     }
 
     const nm = numstat.split('\0');
-    for (let i = 0; i < nm.length - 1; ) {
+    for (let i = 0; i < nm.length - 1;) {
       const [add, del, p] = nm[i++].split('\t');
       const target = p === '' ? (i++, nm[i++]) : p;
       const f = files.get(target);
@@ -248,7 +278,7 @@ export class Repo {
       }
     }
 
-    return [...files.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    return [...files.values()].toSorted((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   }
 
   /** Every file path at `rev`; for the working tree, tracked plus untracked but not ignored files. */
@@ -260,7 +290,7 @@ export class Repo {
         ? await gitText(this.root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'])
         : await gitText(this.root, ['ls-tree', '-r', '-z', '--name-only', '--full-tree', rev]);
     const paths = new Set(out.split('\0').filter((p) => p && !p.endsWith('/')));
-    return [...paths].sort();
+    return [...paths].toSorted();
   }
 
   private async countLines(rel: string): Promise<number | null> {
@@ -277,7 +307,8 @@ export class Repo {
     let buf: Buffer;
     if (rev === WORKTREE) {
       const abs = path.resolve(this.root, rel);
-      if (abs !== this.root && !abs.startsWith(path.join(this.root, path.sep))) throw new GitError(`path outside repository: ${rel}`);
+      if (abs !== this.root && !abs.startsWith(path.join(this.root, path.sep)))
+        throw new GitError(`path outside repository: ${rel}`);
       let st;
       try {
         st = await lstat(abs);
@@ -287,7 +318,8 @@ export class Repo {
       if (st.isSymbolicLink()) return { kind: 'text', text: await readlink(abs) };
       if (!st.isFile()) return { kind: 'missing' };
       const real = await realpath(abs);
-      if (!real.startsWith(path.join(await realpath(this.root), path.sep))) throw new GitError(`path outside repository: ${rel}`);
+      if (!real.startsWith(path.join(await realpath(this.root), path.sep)))
+        throw new GitError(`path outside repository: ${rel}`);
       if (st.size > MAX_BLOB_BYTES) return { kind: 'tooLarge', size: st.size };
       buf = await readFile(abs);
     } else {
@@ -297,7 +329,8 @@ export class Repo {
       if (Number(size) > MAX_BLOB_BYTES) return { kind: 'tooLarge', size: Number(size) };
       // Submodule entries are commits, not blobs; show the pinned commit like `git diff` does.
       const type = await gitOk(this.root, ['cat-file', '-t', spec]);
-      if (type === 'commit') return { kind: 'text', text: `Subproject commit ${await gitOk(this.root, ['rev-parse', spec])}\n` };
+      if (type === 'commit')
+        return { kind: 'text', text: `Subproject commit ${await gitOk(this.root, ['rev-parse', spec])}\n` };
       buf = await git(this.root, ['cat-file', 'blob', spec]);
     }
     if (buf.subarray(0, 8000).includes(0)) return { kind: 'binary' };

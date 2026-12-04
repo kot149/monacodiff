@@ -131,7 +131,12 @@ export class FileTree {
             h('span', { class: 'twisty' }),
             h('span', { class: `status status-${f.status}`, title: STATUS_TITLE[f.status] ?? f.status }, f.status),
             h('span', { class: `label${f.status === 'D' ? ' deleted' : ''}` }, basename(f.path)),
-            f.oldPath && h('span', { class: 'meta' }, `← ${basename(f.oldPath) === basename(f.path) ? f.oldPath : basename(f.oldPath)}`),
+            f.oldPath &&
+              h(
+                'span',
+                { class: 'meta' },
+                `← ${basename(f.oldPath) === basename(f.path) ? f.oldPath : basename(f.oldPath)}`,
+              ),
             h(
               'span',
               { class: 'stat' },
@@ -143,7 +148,10 @@ export class FileTree {
         );
       }
     };
-    walk(buildTree(files, (f) => f.path), 0);
+    walk(
+      buildTree(files, (f) => f.path),
+      0,
+    );
 
     if (rows.length === 0) {
       rows.push(h('div', { class: 'empty' }, this.files.length === 0 ? 'No changes' : 'No files match the filter'));

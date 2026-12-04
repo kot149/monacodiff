@@ -105,7 +105,12 @@ export class Viewer {
     return {
       renderSideBySide: opts.sideBySide,
       ignoreTrimWhitespace: opts.ignoreWhitespace,
-      hideUnchangedRegions: { enabled: opts.hideUnchanged, contextLineCount: 3, minimumLineCount: 3, revealLineCount: 20 },
+      hideUnchangedRegions: {
+        enabled: opts.hideUnchanged,
+        contextLineCount: 3,
+        minimumLineCount: 3,
+        revealLineCount: 20,
+      },
       wordWrap: opts.wordWrap ? 'on' : 'off',
     };
   }
@@ -143,10 +148,18 @@ export class Viewer {
       ...nodes([
         file.unchanged ? null : h('span', { class: `status status-${file.status}` }, file.status),
         file.oldPath
-          ? h('span', { class: 'path old', oncontextmenu: (e: MouseEvent) => showCopyMenu(e, this.menuItems(file.oldPath!)) }, file.oldPath)
+          ? h(
+              'span',
+              { class: 'path old', oncontextmenu: (e: MouseEvent) => showCopyMenu(e, this.menuItems(file.oldPath!)) },
+              file.oldPath,
+            )
           : null,
         file.oldPath ? h('span', { class: 'arrow codicon codicon-arrow-right' }) : null,
-        h('span', { class: 'path', oncontextmenu: (e: MouseEvent) => showCopyMenu(e, this.menuItems(file.path)) }, file.path),
+        h(
+          'span',
+          { class: 'path', oncontextmenu: (e: MouseEvent) => showCopyMenu(e, this.menuItems(file.path)) },
+          file.path,
+        ),
         copyButton(file.path),
         h(
           'span',
@@ -209,8 +222,16 @@ export class Viewer {
 
     const viewState = keepView && this.shown?.key === key ? this.editor.saveViewState() : null;
     const id = ++this.modelSeq;
-    const originalModel = monaco.editor.createModel(original, undefined, monaco.Uri.from({ scheme: 'original', path: `/${id}/${file.oldPath ?? file.path}` }));
-    const modifiedModel = monaco.editor.createModel(modified, undefined, monaco.Uri.from({ scheme: 'modified', path: `/${id}/${file.path}` }));
+    const originalModel = monaco.editor.createModel(
+      original,
+      undefined,
+      monaco.Uri.from({ scheme: 'original', path: `/${id}/${file.oldPath ?? file.path}` }),
+    );
+    const modifiedModel = monaco.editor.createModel(
+      modified,
+      undefined,
+      monaco.Uri.from({ scheme: 'modified', path: `/${id}/${file.path}` }),
+    );
     this.placeholder.hidden = true;
     const note = file.unchanged
       ? 'Not changed in this selection'
@@ -232,7 +253,8 @@ export class Viewer {
       const first = this.editor.getLineChanges()?.[0];
       if (first) {
         const line = first.modifiedEndLineNumber > 0 ? first.modifiedStartLineNumber : first.originalStartLineNumber;
-        const target = first.modifiedEndLineNumber > 0 ? this.editor.getModifiedEditor() : this.editor.getOriginalEditor();
+        const target =
+          first.modifiedEndLineNumber > 0 ? this.editor.getModifiedEditor() : this.editor.getOriginalEditor();
         target.revealLineNearTop(line);
       }
     });

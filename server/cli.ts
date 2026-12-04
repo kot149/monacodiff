@@ -23,7 +23,9 @@ Options:
 
 function openBrowser(url: string) {
   const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open';
-  spawn(cmd, [url], { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
+  spawn(cmd, [url], { stdio: 'ignore', detached: true })
+    .on('error', () => {})
+    .unref();
 }
 
 async function main() {

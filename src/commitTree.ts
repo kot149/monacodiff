@@ -27,7 +27,13 @@ export class CommitTree {
 
   constructor(onChange: (sel: Selection) => void) {
     this.onChange = onChange;
-    this.el = h('div', { class: 'tree', tabindex: 0, role: 'tree', 'aria-multiselectable': 'true', 'aria-label': 'Commits' });
+    this.el = h('div', {
+      class: 'tree',
+      tabindex: 0,
+      role: 'tree',
+      'aria-multiselectable': 'true',
+      'aria-label': 'Commits',
+    });
     this.el.addEventListener('keydown', (e) => this.onKey(e));
   }
 
@@ -112,9 +118,15 @@ export class CommitTree {
       rows.push(
         h(
           'div',
-          { class: rowClass(WORKTREE) + (state.dirty ? '' : ' muted'), role: 'treeitem', onmousedown: onRowClick(WORKTREE) },
+          {
+            class: rowClass(WORKTREE) + (state.dirty ? '' : ' muted'),
+            role: 'treeitem',
+            onmousedown: onRowClick(WORKTREE),
+          },
           h('span', { class: 'twisty' }),
-          h('span', { class: `icon codicon codicon-${state.dirty ? 'circle-filled' : 'circle-outline'} worktree-icon` }),
+          h('span', {
+            class: `icon codicon codicon-${state.dirty ? 'circle-filled' : 'circle-outline'} worktree-icon`,
+          }),
           h('span', { class: 'label' }, 'Uncommitted changes'),
           h('span', { class: 'meta' }, state.dirty ? 'staged + unstaged' : 'clean'),
         ),
@@ -122,8 +134,18 @@ export class CommitTree {
     }
 
     if (state.commits.length > 0) {
-      const groupLabel = state.pr ? `Pull request #${state.pr.number}` : state.base ? 'Branch changes' : state.head ? 'Recent commits' : 'Commits';
-      const range = state.pr ? `${state.pr.baseRefName}..${state.pr.headRefName}` : state.base ? `${state.base}..HEAD` : 'HEAD';
+      const groupLabel = state.pr
+        ? `Pull request #${state.pr.number}`
+        : state.base
+          ? 'Branch changes'
+          : state.head
+            ? 'Recent commits'
+            : 'Commits';
+      const rangeLabel = state.pr
+        ? `${state.pr.baseRefName}..${state.pr.headRefName}`
+        : state.base
+          ? `${state.base}..HEAD`
+          : 'HEAD';
       rows.push(
         h(
           'div',
@@ -152,7 +174,7 @@ export class CommitTree {
           }),
           h('span', { class: 'icon codicon codicon-git-branch' }),
           h('span', { class: 'label' }, groupLabel),
-          h('span', { class: 'meta', title: range }, range),
+          h('span', { class: 'meta', title: rangeLabel }, rangeLabel),
           h('span', { class: 'count' }, String(state.commits.length) + (state.truncated ? '+' : '')),
         ),
       );
@@ -182,7 +204,9 @@ export class CommitTree {
           );
         }
         if (state.truncated) {
-          rows.push(h('div', { class: 'row note' }, h('span', { class: 'label' }, 'Older commits hidden (--max-commits)')));
+          rows.push(
+            h('div', { class: 'row note' }, h('span', { class: 'label' }, 'Older commits hidden (--max-commits)')),
+          );
         }
       }
     }

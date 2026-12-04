@@ -111,7 +111,8 @@ export class Explorer {
       case 'ArrowLeft':
       case 'h':
         if (row?.kind === 'dir' && this.expanded.has(row.path)) this.toggleDir(row.path, false);
-        else if (row?.parent !== null && row) move(this.rows.findIndex((r) => r.kind === 'dir' && r.path === row.parent));
+        else if (row?.parent !== null && row)
+          move(this.rows.findIndex((r) => r.kind === 'dir' && r.path === row.parent));
         break;
       case 'Enter':
       case ' ':
@@ -161,7 +162,7 @@ export class Explorer {
         );
         if (open) walk(dir, depth + 1, dir.path);
       }
-      for (const path of [...node.files].sort((a, b) => basename(a).localeCompare(basename(b)))) {
+      for (const path of [...node.files].toSorted((a, b) => basename(a).localeCompare(basename(b)))) {
         const key = `f:${path}`;
         const change = this.changes.get(path);
         const selected = path === this.current;
@@ -170,7 +171,10 @@ export class Explorer {
           h(
             'div',
             {
-              class: rowClass(key, `file${selected ? ' selected sel-start sel-end' : ''}${change ? ` changed status-row-${change.status}` : ''}`),
+              class: rowClass(
+                key,
+                `file${selected ? ' selected sel-start sel-end' : ''}${change ? ` changed status-row-${change.status}` : ''}`,
+              ),
               role: 'treeitem',
               style: `--depth:${depth}`,
               'data-path': path,
@@ -188,7 +192,14 @@ export class Explorer {
             h('span', { class: 'icon codicon codicon-file' }),
             h('span', { class: `label${change?.status === 'D' ? ' deleted' : ''}` }, basename(path)),
             change
-              ? h('span', { class: `status status-${change.status} trailing`, title: STATUS_TITLE[change.status] ?? change.status }, change.status)
+              ? h(
+                  'span',
+                  {
+                    class: `status status-${change.status} trailing`,
+                    title: STATUS_TITLE[change.status] ?? change.status,
+                  },
+                  change.status,
+                )
               : null,
           ),
         );

@@ -15,7 +15,9 @@ test('reads a working-tree file and rejects paths outside the repository', async
 
     const repo = await Repo.open(dir);
     expect(await repo.blob(WORKTREE, 'nested/file.txt')).toEqual({ kind: 'text', text: 'hello\n' });
-    await expect(repo.blob(WORKTREE, `../${path.basename(dir)}-other/file.txt`)).rejects.toThrow('path outside repository');
+    await expect(repo.blob(WORKTREE, `../${path.basename(dir)}-other/file.txt`)).rejects.toThrow(
+      'path outside repository',
+    );
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

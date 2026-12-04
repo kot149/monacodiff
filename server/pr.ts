@@ -128,7 +128,15 @@ export async function openPr(ref: PrRef, dir: string): Promise<{ repo: Repo; pr:
     if (!existsSync(cache)) {
       await mkdir(path.dirname(cache), { recursive: true });
       console.log(`monacodiff: cloning ${ref.owner}/${ref.repo} into ${cache}`);
-      await run('gh', ['repo', 'clone', `https://${ref.host}/${ref.owner}/${ref.repo}`, cache, '--', '--bare', '--filter=blob:none']);
+      await run('gh', [
+        'repo',
+        'clone',
+        `https://${ref.host}/${ref.owner}/${ref.repo}`,
+        cache,
+        '--',
+        '--bare',
+        '--filter=blob:none',
+      ]);
     }
     found = { repo: await Repo.open(cache), remote: 'origin' };
   }
@@ -151,7 +159,10 @@ export async function openPr(ref: PrRef, dir: string): Promise<{ repo: Repo; pr:
     async fetch() {
       const view = JSON.parse(
         await run('gh', [
-          'pr', 'view', url, '--json',
+          'pr',
+          'view',
+          url,
+          '--json',
           'number,title,url,state,baseRefName,baseRefOid,headRefName,author,isCrossRepository,headRepositoryOwner',
         ]),
       );
@@ -161,11 +172,20 @@ export async function openPr(ref: PrRef, dir: string): Promise<{ repo: Repo; pr:
         state: view.state,
         author: view.author?.login ?? '',
         baseRefName: view.baseRefName,
-        headRefName: view.isCrossRepository ? `${view.headRepositoryOwner?.login}:${view.headRefName}` : view.headRefName,
+        headRefName: view.isCrossRepository
+          ? `${view.headRepositoryOwner?.login}:${view.headRefName}`
+          : view.headRefName,
       });
       await run(
         'git',
-        ['fetch', '--quiet', '--no-tags', remote, `+refs/heads/${view.baseRefName}:${pr.baseRef}`, `+refs/pull/${ref.number}/head:${pr.headRef}`],
+        [
+          'fetch',
+          '--quiet',
+          '--no-tags',
+          remote,
+          `+refs/heads/${view.baseRefName}:${pr.baseRef}`,
+          `+refs/pull/${ref.number}/head:${pr.headRef}`,
+        ],
         repo.root,
       );
       // A merged PR is already contained in its base branch; the base as of the merge (baseRefOid) gives its own changes.

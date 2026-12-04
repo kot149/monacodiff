@@ -57,7 +57,8 @@ export function diffTarget(state: RepoState, sel: Selection | null): DiffTarget 
 
   const newest = commits[0];
   const oldest = commits[commits.length - 1];
-  const isFirstBranchCommit = state.base && !state.truncated && oldest.sha === state.commits[state.commits.length - 1].sha;
+  const isFirstBranchCommit =
+    state.base && !state.truncated && oldest.sha === state.commits[state.commits.length - 1].sha;
   const from = isFirstBranchCommit && state.mergeBase ? state.mergeBase : (oldest.parents[0] ?? EMPTY);
   const to = worktree ? WORKTREE : newest.sha;
 

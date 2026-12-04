@@ -34,7 +34,7 @@ export function compact<T>(node: DirNode<T>): DirNode<T> {
 }
 
 export function sortedDirs<T>(node: DirNode<T>): DirNode<T>[] {
-  return [...node.dirs.values()].map(compact).sort((a, b) => a.name.localeCompare(b.name));
+  return [...node.dirs.values()].map(compact).toSorted((a, b) => a.name.localeCompare(b.name));
 }
 
 export function basename(p: string): string {

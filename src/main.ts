@@ -1,5 +1,13 @@
 import './style.css';
-import { DEFAULT_VIEW_SETTINGS, THEMES, WORKTREE, type Theme, type ChangedFile, type RepoState, type ViewSettings } from '../shared/types.ts';
+import {
+  DEFAULT_VIEW_SETTINGS,
+  THEMES,
+  WORKTREE,
+  type Theme,
+  type ChangedFile,
+  type RepoState,
+  type ViewSettings,
+} from '../shared/types.ts';
 import { api } from './api.ts';
 import { branchItems, CommitTree } from './commitTree.ts';
 import { pathItems, showCopyMenu } from './contextMenu.ts';
@@ -36,7 +44,10 @@ const viewer = new Viewer(options, fileMenu);
 // ---------- layout ----------
 
 const repoTitle = h('span', { class: 'repo' });
-const branchTitle = h('span', { class: 'branch', oncontextmenu: (e: MouseEvent) => state && showCopyMenu(e, branchItems(state)) });
+const branchTitle = h('span', {
+  class: 'branch',
+  oncontextmenu: (e: MouseEvent) => state && showCopyMenu(e, branchItems(state)),
+});
 const prLink = h('a', { class: 'pr-link', target: '_blank', rel: 'noreferrer', hidden: true });
 const errorBox = h('div', { class: 'error', hidden: true });
 const selTitle = h('div', { class: 'sel-title' });
@@ -104,14 +115,19 @@ const toolbar = h(
   toggle('wordWrap', 'Wrap', 'word-wrap', 'Word wrap'),
   h(
     'button',
-    { class: 'icon-button', title: 'Refresh (r); also fetches a pull request again', onclick: () => void refresh(false, true) },
+    {
+      class: 'icon-button',
+      title: 'Refresh (r); also fetches a pull request again',
+      onclick: () => void refresh(false, true),
+    },
     h('span', { class: 'codicon codicon-refresh' }),
   ),
   h(
     'button',
     {
       class: 'icon-button',
-      title: 'Keys: ↑/↓ or j/k move in lists (Shift extends the commit range) · n/p next/previous file · F7/Shift+F7 next/previous change · r refresh · / filter',
+      title:
+        'Keys: ↑/↓ or j/k move in lists (Shift extends the commit range) · n/p next/previous file · F7/Shift+F7 next/previous change · r refresh · / filter',
     },
     h('span', { class: 'codicon codicon-keyboard' }),
   ),
@@ -155,7 +171,12 @@ const explorerPane = pane(
   ],
   [explorer.el],
 );
-const commitsPane = pane('commits', 'Commits', [h('span', { class: 'hint' }, 'Shift+click to select a range')], [commitTree.el]);
+const commitsPane = pane(
+  'commits',
+  'Commits',
+  [h('span', { class: 'hint' }, 'Shift+click to select a range')],
+  [commitTree.el],
+);
 const changesPane = pane(
   'changes',
   'Changes',
@@ -179,7 +200,9 @@ for (const tree of [explorer.el, commitTree.el, fileTree.el]) tree.replaceChildr
 
 const panes = [explorerPane, commitsPane, changesPane];
 /** splitters[i] sits below panes[i] and resizes it. */
-const splitters = [0, 1].map(() => h('div', { class: 'splitter horizontal', role: 'separator', 'aria-orientation': 'horizontal' }));
+const splitters = [0, 1].map(() =>
+  h('div', { class: 'splitter horizontal', role: 'separator', 'aria-orientation': 'horizontal' }),
+);
 const sidebar = h('aside', { class: 'sidebar' }, panes[0].el, splitters[0], panes[1].el, splitters[1], panes[2].el);
 const vSplitter = h('div', { class: 'splitter vertical', role: 'separator', 'aria-orientation': 'vertical' });
 
@@ -196,11 +219,22 @@ function updateLayout() {
 }
 updateLayout();
 
-document.querySelector('#app')!.replaceChildren(
-  h('header', { class: 'topbar' }, h('span', { class: 'codicon codicon-diff app-icon' }), repoTitle, prLink, branchTitle, h('span', { class: 'spacer' }), toolbar),
-  errorBox,
-  h('div', { class: 'body' }, sidebar, vSplitter, viewer.el),
-);
+document
+  .querySelector('#app')!
+  .replaceChildren(
+    h(
+      'header',
+      { class: 'topbar' },
+      h('span', { class: 'codicon codicon-diff app-icon' }),
+      repoTitle,
+      prLink,
+      branchTitle,
+      h('span', { class: 'spacer' }),
+      toolbar,
+    ),
+    errorBox,
+    h('div', { class: 'body' }, sidebar, vSplitter, viewer.el),
+  );
 
 function dragResize(
   handle: HTMLElement,
@@ -312,7 +346,9 @@ function openFile(file: ChangedFile, keepView = false) {
 
 /** Opens a path picked in the explorer: its diff when the selection changes it, otherwise its content. */
 function openPath(path: string) {
-  openFile(files.find((f) => f.path === path) ?? { status: 'M', path, additions: null, deletions: null, unchanged: true });
+  openFile(
+    files.find((f) => f.path === path) ?? { status: 'M', path, additions: null, deletions: null, unchanged: true },
+  );
 }
 
 /** Loads the explorer's file list for the selection's end revision; commit trees never change, so only the working tree is reloaded. */
@@ -362,14 +398,18 @@ async function loadFiles(keepView: boolean) {
   void loadTree(keepView && target.to === WORKTREE);
 
   // A file opened from the explorer stays open when the selection does not change it.
-  const keep = files.find((f) => f.path === currentPath) ?? (currentFile?.unchanged && currentFile.path === currentPath ? currentFile : undefined);
+  const keep =
+    files.find((f) => f.path === currentPath) ??
+    (currentFile?.unchanged && currentFile.path === currentPath ? currentFile : undefined);
   fileTree.setFiles(files, keep && !keep.unchanged ? keep.path : null);
   const next = keep ?? fileTree.order()[0];
   if (next) openFile(next, keepView && !!keep);
   else {
     currentPath = null;
     writeHash();
-    viewer.showPlaceholder(target.worktree && target.commits.length === 0 && !state.dirty ? 'Working tree is clean' : 'No changes');
+    viewer.showPlaceholder(
+      target.worktree && target.commits.length === 0 && !state.dirty ? 'Working tree is clean' : 'No changes',
+    );
   }
 }
 
@@ -402,7 +442,9 @@ async function refresh(initial = false, fetchPr = false) {
     const fromHash = readHash();
     selection = validSelection(state, fromHash.sel) ? fromHash.sel : defaultSelection(state);
     currentPath = fromHash.file;
-    currentFile = fromHash.file ? { status: 'M', path: fromHash.file, additions: null, deletions: null, unchanged: true } : null;
+    currentFile = fromHash.file
+      ? { status: 'M', path: fromHash.file, additions: null, deletions: null, unchanged: true }
+      : null;
   } else if (!validSelection(state, selection)) {
     selection = defaultSelection(state);
   }
