@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Browse git diffs in the browser with the Monaco diff editor",
+  "license": "MIT",
   "bin": {
     "monacodiff": "bin/monacodiff.js"
   },
