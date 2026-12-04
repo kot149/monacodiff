@@ -22,7 +22,10 @@ export interface PrSession {
   fetch(): Promise<void>;
 }
 
-function run(cmd: string, args: string[], cwd?: string): Promise<string> {
+/** Runs a command and resolves with its stdout. */
+export type Runner = (cmd: string, args: string[], cwd?: string) => Promise<string>;
+
+export function run(cmd: string, args: string[], cwd?: string): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(cmd, args, { cwd, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err) reject(new GitError(`${cmd} ${args.join(' ')}: ${stderr.toString().trim() || err.message}`));
@@ -47,7 +50,7 @@ export function parsePrUrl(arg: string): PrRef | null {
  * `host/owner/repo` of a remote URL. SSH host aliases such as `git@github.com-work:owner/repo.git`
  * are mapped back to the real host by dropping the suffix after the domain.
  */
-function remoteKey(remoteUrl: string): string | null {
+export function remoteKey(remoteUrl: string): string | null {
   const m =
     remoteUrl.match(/^(?:ssh:\/\/)?[^@/]+@([^:/]+)(?::\d+)?[:/](.+?)(?:\.git)?\/?$/) ??
     remoteUrl.match(/^(?:https?|git):\/\/(?:[^@/]+@)?([^/]+)\/(.+?)(?:\.git)?\/?$/);
@@ -117,9 +120,9 @@ function cacheDir(ref: PrRef): string {
 /**
  * Makes the PR's base and head commits available locally: in `dir` when it is a clone of the PR's repository,
  * else in the clone remembered in the settings, else in a blob-less bare clone under the cache directory,
- * whose file contents are downloaded on demand.
+ * whose file contents are downloaded on demand. `runner` runs the `gh` and network-facing `git` commands.
  */
-export async function openPr(ref: PrRef, dir: string): Promise<{ repo: Repo; pr: PrSession }> {
+export async function openPr(ref: PrRef, dir: string, runner: Runner = run): Promise<{ repo: Repo; pr: PrSession }> {
   const url = `https://${ref.host}/${ref.owner}/${ref.repo}/pull/${ref.number}`;
 
   let found = await localClone(ref, dir);
@@ -128,7 +131,7 @@ export async function openPr(ref: PrRef, dir: string): Promise<{ repo: Repo; pr:
     if (!existsSync(cache)) {
       await mkdir(path.dirname(cache), { recursive: true });
       console.log(`monacodiff: cloning ${ref.owner}/${ref.repo} into ${cache}`);
-      await run('gh', [
+      await runner('gh', [
         'repo',
         'clone',
         `https://${ref.host}/${ref.owner}/${ref.repo}`,
@@ -158,7 +161,7 @@ export async function openPr(ref: PrRef, dir: string): Promise<{ repo: Repo; pr:
     headRef: `${prefix}/head`,
     async fetch() {
       const view = JSON.parse(
-        await run('gh', [
+        await runner('gh', [
           'pr',
           'view',
           url,
@@ -176,7 +179,7 @@ export async function openPr(ref: PrRef, dir: string): Promise<{ repo: Repo; pr:
           ? `${view.headRepositoryOwner?.login}:${view.headRefName}`
           : view.headRefName,
       });
-      await run(
+      await runner(
         'git',
         [
           'fetch',
@@ -190,7 +193,7 @@ export async function openPr(ref: PrRef, dir: string): Promise<{ repo: Repo; pr:
       );
       // A merged PR is already contained in its base branch; the base as of the merge (baseRefOid) gives its own changes.
       if (view.state === 'MERGED' && view.baseRefOid) {
-        await run('git', ['update-ref', pr.baseRef, view.baseRefOid], repo.root).catch(() => {});
+        await runner('git', ['update-ref', pr.baseRef, view.baseRefOid], repo.root).catch(() => {});
       }
     },
   };

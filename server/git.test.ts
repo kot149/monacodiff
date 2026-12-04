@@ -1,24 +1,305 @@
-import { expect, test } from 'bun:test';
-import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { WORKTREE } from '../shared/types.ts';
+import { EMPTY, WORKTREE } from '../shared/types.ts';
 import { Repo } from './git.ts';
+import { TestRepo, isolateGit } from './testRepo.ts';
 
-test('reads a working-tree file and rejects paths outside the repository', async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'monacodiff-'));
-  try {
-    execFileSync('git', ['init', '--quiet'], { cwd: dir });
-    await mkdir(path.join(dir, 'nested'));
-    await writeFile(path.join(dir, 'nested', 'file.txt'), 'hello\n');
+let restoreGit: () => Promise<void>;
+beforeAll(async () => {
+  restoreGit = await isolateGit();
+});
+afterAll(() => restoreGit());
 
-    const repo = await Repo.open(dir);
+let repos: TestRepo[] = [];
+async function newRepo(opts?: { bare?: boolean }): Promise<TestRepo> {
+  const r = await TestRepo.create(opts);
+  repos.push(r);
+  return r;
+}
+afterEach(async () => {
+  await Promise.all(repos.map((r) => r.remove()));
+  repos = [];
+});
+
+const LONG = Array.from({ length: 20 }, (_, i) => `line ${i}\n`).join('');
+
+describe('Repo.open', () => {
+  test('finds the top level from a subdirectory', async () => {
+    const r = await newRepo();
+    await mkdir(path.join(r.dir, 'a', 'b'), { recursive: true });
+    const repo = await Repo.open(path.join(r.dir, 'a', 'b'));
+    expect(repo.bare).toBe(false);
+    expect(path.resolve(repo.root)).toBe(path.resolve(r.git('rev-parse', '--show-toplevel')));
+  });
+
+  test('opens a bare repository and refuses working-tree requests', async () => {
+    const r = await newRepo({ bare: true });
+    const repo = await Repo.open(r.dir);
+    expect(repo.bare).toBe(true);
+    await expect(repo.blob(WORKTREE, 'a.txt')).rejects.toThrow('bare repository has no working tree');
+    await expect(repo.files(EMPTY, WORKTREE)).rejects.toThrow('bare repository has no working tree');
+    await expect(repo.tree(WORKTREE)).rejects.toThrow('bare repository has no working tree');
+  });
+
+  test('rejects a directory outside any repository', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'monacodiff-norepo-'));
+    const ceiling = process.env.GIT_CEILING_DIRECTORIES;
+    process.env.GIT_CEILING_DIRECTORIES = path.dirname(dir);
+    try {
+      await expect(Repo.open(dir)).rejects.toThrow('not inside a git repository');
+    } finally {
+      if (ceiling === undefined) delete process.env.GIT_CEILING_DIRECTORIES;
+      else process.env.GIT_CEILING_DIRECTORIES = ceiling;
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Repo.files', () => {
+  test('lists added, modified, deleted and renamed files with line counts', async () => {
+    const r = await newRepo();
+    await r.write('a.txt', '1\n2\n');
+    await r.write('b.txt', 'gone\n');
+    await r.write('bin.dat', new Uint8Array([0, 1, 2]));
+    await r.write('dir/old.txt', LONG);
+    const c1 = r.commit('first');
+    await r.write('a.txt', '1\nchanged\n3\n');
+    await rm(path.join(r.dir, 'b.txt'));
+    await rm(path.join(r.dir, 'dir/old.txt'));
+    await r.write('dir/new.txt', LONG);
+    await r.write('bin.dat', new Uint8Array([0, 9, 9]));
+    const c2 = r.commit('second');
+
+    const repo = await Repo.open(r.dir);
+    expect(await repo.files(c1, c2)).toEqual([
+      { status: 'M', path: 'a.txt', additions: 2, deletions: 1 },
+      { status: 'D', path: 'b.txt', additions: 0, deletions: 1 },
+      { status: 'M', path: 'bin.dat', additions: null, deletions: null },
+      { status: 'R', path: 'dir/new.txt', oldPath: 'dir/old.txt', additions: 0, deletions: 0 },
+    ]);
+  });
+
+  test('diffs a root commit against the empty tree', async () => {
+    const r = await newRepo();
+    await r.write('a.txt', 'x\n');
+    const c1 = r.commit('root');
+    const repo = await Repo.open(r.dir);
+    expect(await repo.files(EMPTY, c1)).toEqual([{ status: 'A', path: 'a.txt', additions: 1, deletions: 0 }]);
+  });
+
+  test('includes untracked files in the working tree but skips ignored files and nested repositories', async () => {
+    const r = await newRepo();
+    await r.write('.gitignore', 'ignored.txt\n');
+    await r.write('a.txt', 'a\n');
+    const head = r.commit('first');
+    await r.write('a.txt', 'a\nb\n');
+    await r.write('untracked.txt', 'x\ny');
+    await r.write('empty.txt', '');
+    await r.write('ignored.txt', 'nope\n');
+    await r.write('nested/inner.txt', 'inner\n');
+    r.git('-C', path.join(r.dir, 'nested'), 'init', '--quiet');
+
+    const repo = await Repo.open(r.dir);
+    expect(await repo.files(head, WORKTREE)).toEqual([
+      { status: 'M', path: 'a.txt', additions: 1, deletions: 0 },
+      { status: 'A', path: 'empty.txt', additions: 0, deletions: 0 },
+      { status: 'A', path: 'untracked.txt', additions: 2, deletions: 0 },
+    ]);
+  });
+
+  test('lists the working tree of a repository without commits', async () => {
+    const r = await newRepo();
+    await r.write('a.txt', 'a\n');
+    const repo = await Repo.open(r.dir);
+    expect(await repo.files(EMPTY, WORKTREE)).toEqual([{ status: 'A', path: 'a.txt', additions: 1, deletions: 0 }]);
+  });
+});
+
+describe('Repo.tree', () => {
+  test('lists files at a commit and in the working tree', async () => {
+    const r = await newRepo();
+    await r.write('.gitignore', 'ignored.txt\n');
+    await r.write('src/b.ts', 'b\n');
+    await r.write('a.txt', 'a\n');
+    const c1 = r.commit('first');
+    await r.write('new.txt', 'n\n');
+    await r.write('ignored.txt', 'i\n');
+
+    const repo = await Repo.open(r.dir);
+    expect(await repo.tree(EMPTY)).toEqual([]);
+    expect(await repo.tree(c1)).toEqual(['.gitignore', 'a.txt', 'src/b.ts']);
+    expect(await repo.tree(WORKTREE)).toEqual(['.gitignore', 'a.txt', 'new.txt', 'src/b.ts']);
+  });
+});
+
+describe('Repo.blob', () => {
+  test('reads a working-tree file and rejects paths outside the repository', async () => {
+    const r = await newRepo();
+    await r.write('nested/file.txt', 'hello\n');
+
+    const repo = await Repo.open(r.dir);
     expect(await repo.blob(WORKTREE, 'nested/file.txt')).toEqual({ kind: 'text', text: 'hello\n' });
-    await expect(repo.blob(WORKTREE, `../${path.basename(dir)}-other/file.txt`)).rejects.toThrow(
+    await expect(repo.blob(WORKTREE, `../${path.basename(r.dir)}-other/file.txt`)).rejects.toThrow(
       'path outside repository',
     );
-  } finally {
-    await rm(dir, { recursive: true, force: true });
+  });
+
+  test('reports missing, binary and directory paths in the working tree', async () => {
+    const r = await newRepo();
+    await r.write('bin.dat', new Uint8Array([1, 0, 2]));
+    await mkdir(path.join(r.dir, 'dir'));
+
+    const repo = await Repo.open(r.dir);
+    expect(await repo.blob(WORKTREE, 'nope.txt')).toEqual({ kind: 'missing' });
+    expect(await repo.blob(WORKTREE, 'bin.dat')).toEqual({ kind: 'binary' });
+    expect(await repo.blob(WORKTREE, 'dir')).toEqual({ kind: 'missing' });
+  });
+
+  test('reads files at a commit', async () => {
+    const r = await newRepo();
+    await r.write('a.txt', 'old\n');
+    await r.write('bin.dat', new Uint8Array([1, 0, 2]));
+    const c1 = r.commit('first');
+    await r.write('a.txt', 'new\n');
+
+    const repo = await Repo.open(r.dir);
+    expect(await repo.blob(c1, 'a.txt')).toEqual({ kind: 'text', text: 'old\n' });
+    expect(await repo.blob(c1, 'bin.dat')).toEqual({ kind: 'binary' });
+    expect(await repo.blob(c1, 'nope.txt')).toEqual({ kind: 'missing' });
+    expect(await repo.blob(EMPTY, 'a.txt')).toEqual({ kind: 'missing' });
+  });
+
+  test('reports files over the size limit without reading them', async () => {
+    const r = await newRepo();
+    const size = 5 * 1024 * 1024 + 1;
+    await r.write('big.txt', new Uint8Array(size).fill(0x61));
+    const c1 = r.commit('big');
+
+    const repo = await Repo.open(r.dir);
+    expect(await repo.blob(WORKTREE, 'big.txt')).toEqual({ kind: 'tooLarge', size });
+    expect(await repo.blob(c1, 'big.txt')).toEqual({ kind: 'tooLarge', size });
+  });
+});
+
+describe('Repo.state', () => {
+  /** main: m1 - m2; feature: m2 - f1 - f2. */
+  async function branchRepo() {
+    const r = await newRepo();
+    await r.write('a.txt', '1\n');
+    const m1 = r.commit('m1');
+    const m2 = r.commit('m2');
+    r.git('checkout', '--quiet', '-b', 'feature');
+    const f1 = r.commit('f1');
+    await r.write('a.txt', '2\n');
+    const f2 = r.commit('f2\n\nbody');
+    return { r, m1, m2, f1, f2 };
   }
+
+  test('lists the branch commits against the given base', async () => {
+    const { r, m2, f1, f2 } = await branchRepo();
+    const repo = await Repo.open(r.dir);
+    const state = await repo.state({ base: 'main', maxCommits: 10 });
+
+    expect(state).toMatchObject({
+      name: path.basename(repo.root),
+      pr: null,
+      branch: 'feature',
+      head: f2,
+      base: 'main',
+      mergeBase: m2,
+      dirty: false,
+      truncated: false,
+    });
+    expect(state.commits.map((c) => c.sha)).toEqual([f2, f1]);
+    expect(state.commits[0]).toMatchObject({ subject: 'f2', message: 'f2\n\nbody', author: 'Test', parents: [f1] });
+  });
+
+  test('truncates the list at maxCommits', async () => {
+    const { r, f2 } = await branchRepo();
+    const repo = await Repo.open(r.dir);
+    const state = await repo.state({ base: 'main', maxCommits: 1 });
+    expect(state.truncated).toBe(true);
+    expect(state.commits.map((c) => c.sha)).toEqual([f2]);
+  });
+
+  test('falls back to recent history when the base has nothing to compare', async () => {
+    const { r, m1, m2, f1, f2 } = await branchRepo();
+    await r.write('untracked.txt', 'x\n');
+    const repo = await Repo.open(r.dir);
+    const state = await repo.state({ base: 'feature', maxCommits: 10 });
+    expect(state.base).toBeNull();
+    expect(state.mergeBase).toBeNull();
+    expect(state.dirty).toBe(true);
+    expect(state.commits.map((c) => c.sha)).toEqual([f2, f1, m2, m1]);
+  });
+
+  test('ignores a base that does not resolve', async () => {
+    const { r } = await branchRepo();
+    const repo = await Repo.open(r.dir);
+    const state = await repo.state({ base: 'no-such-branch', maxCommits: 10 });
+    expect(state.base).toBeNull();
+    expect(state.commits).toHaveLength(4);
+  });
+
+  test('handles a repository without commits', async () => {
+    const r = await newRepo();
+    const repo = await Repo.open(r.dir);
+    expect(await repo.state({ maxCommits: 10 })).toMatchObject({
+      branch: 'main',
+      head: null,
+      base: null,
+      mergeBase: null,
+      dirty: false,
+      commits: [],
+      truncated: false,
+    });
+  });
+
+  test('reports a detached HEAD without a branch', async () => {
+    const { r, f1 } = await branchRepo();
+    r.git('checkout', '--quiet', '--detach', f1);
+    const repo = await Repo.open(r.dir);
+    const state = await repo.state({ base: 'main', maxCommits: 10 });
+    expect(state.branch).toBeNull();
+    expect(state.commits.map((c) => c.sha)).toEqual([f1]);
+  });
+});
+
+describe('Repo.detectBase', () => {
+  test('picks the closest branch HEAD grew from', async () => {
+    const r = await newRepo();
+    r.commit('m1');
+    r.git('checkout', '--quiet', '-b', 'parent');
+    r.commit('p1');
+    r.git('checkout', '--quiet', '-b', 'child');
+    r.commit('c1');
+
+    const repo = await Repo.open(r.dir);
+    expect(await repo.detectBase()).toBe('parent');
+  });
+
+  test('prefers a first-parent ancestor over a branch merged into HEAD', async () => {
+    const r = await newRepo();
+    r.commit('m1');
+    r.git('checkout', '--quiet', '-b', 'other');
+    r.commit('o1');
+    r.git('checkout', '--quiet', 'main');
+    r.commit('m2');
+    r.git('checkout', '--quiet', '-b', 'feature');
+    r.git('merge', '--quiet', '--no-ff', '--no-edit', 'other');
+    r.commit('f1');
+
+    // `other..HEAD` has fewer commits than `main..HEAD`, but HEAD only merged it.
+    const repo = await Repo.open(r.dir);
+    expect(await repo.detectBase()).toBe('main');
+  });
+
+  test('falls back to origin/main without a candidate', async () => {
+    const r = await newRepo();
+    r.commit('m1');
+    const repo = await Repo.open(r.dir);
+    expect(await repo.detectBase()).toBe('origin/main');
+  });
 });

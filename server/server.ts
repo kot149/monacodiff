@@ -91,9 +91,10 @@ export function createAppServer(opts: ServerOptions): Server {
         if (req.method === 'PUT') {
           // Requiring JSON forces a CORS preflight, which this server never approves, so other sites cannot write.
           if (!req.headers['content-type']?.startsWith('application/json')) throw new HttpError(415, 'expected JSON');
+          const raw = await readBody(req);
           let body: unknown;
           try {
-            body = JSON.parse(await readBody(req));
+            body = JSON.parse(raw);
           } catch {
             throw new HttpError(400, 'invalid JSON');
           }
