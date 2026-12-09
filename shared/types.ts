@@ -2,6 +2,9 @@
 export const EMPTY = 'EMPTY';
 /** Pseudo revision for the working tree (staged + unstaged + untracked). */
 export const WORKTREE = 'WORKTREE';
+/** Pseudo revisions for the two sides of a file or directory comparison. */
+export const LEFT = 'LEFT';
+export const RIGHT = 'RIGHT';
 
 export const THEMES = ['system', 'light', 'dark', 'hc-dark', 'hc-light'] as const;
 export type Theme = (typeof THEMES)[number];
@@ -57,10 +60,19 @@ export interface PullRequestInfo {
   headRefName: string;
 }
 
+/** Two files or two directories compared outside git history, given as absolute paths. */
+export interface CompareInfo {
+  kind: 'file' | 'dir';
+  left: string;
+  right: string;
+}
+
 export interface RepoState {
   name: string;
   /** Set when viewing a pull request; there is no working tree row then. */
   pr: PullRequestInfo | null;
+  /** Set when comparing two paths; there are no commits then, and the diff is always LEFT → RIGHT. */
+  compare: CompareInfo | null;
   root: string;
   branch: string | null;
   head: string | null;

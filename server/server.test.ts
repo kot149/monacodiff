@@ -4,7 +4,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { WORKTREE } from '../shared/types.ts';
+import { LEFT, RIGHT, WORKTREE } from '../shared/types.ts';
+import { PathCompare } from './compare.ts';
 import { Repo } from './git.ts';
 import { createAppServer } from './server.ts';
 import { TestRepo, isolateGit, restoreEnv } from './testRepo.ts';
@@ -73,8 +74,8 @@ beforeAll(async () => {
   await writeFile(path.join(path.dirname(staticDir), `${path.basename(staticDir)}-secret.txt`), 'secret');
 
   const r = await Repo.open(repo.dir);
-  api = await listen(createAppServer({ repo: r, staticDir: null, base: 'main', maxCommits: 10 }));
-  app = await listen(createAppServer({ repo: r, staticDir, base: 'main', maxCommits: 10 }));
+  api = await listen(createAppServer({ source: r, staticDir: null, base: 'main', maxCommits: 10 }));
+  app = await listen(createAppServer({ source: r, staticDir, base: 'main', maxCommits: 10 }));
 });
 
 afterAll(async () => {
@@ -146,6 +147,46 @@ describe('API', () => {
     expect((await send(api, '/api/nope')).status).toBe(404);
     expect((await send(api, '/api/state', { method: 'POST' })).status).toBe(405);
     expect((await send(api, '/index.html')).status).toBe(404);
+  });
+});
+
+describe('API for a path comparison', () => {
+  let dir: string;
+  let compare: Server;
+
+  beforeAll(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), 'monacodiff-compare-'));
+    await writeFile(path.join(dir, 'a.txt'), 'a\n');
+    await writeFile(path.join(dir, 'b.txt'), 'b\n');
+    const source = await PathCompare.open(path.join(dir, 'a.txt'), path.join(dir, 'b.txt'));
+    compare = await listen(createAppServer({ source, staticDir: null, maxCommits: 10 }));
+  });
+
+  afterAll(async () => {
+    compare.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  test('serves the comparison through LEFT and RIGHT', async () => {
+    const files = await send(compare, `/api/files?from=${LEFT}&to=${RIGHT}`);
+    expect(JSON.parse(files.body)).toEqual([
+      { status: 'M', path: 'b.txt', oldPath: 'a.txt', additions: 1, deletions: 1 },
+    ]);
+    const blob = await send(compare, `/api/blob?rev=${LEFT}&path=a.txt`);
+    expect(JSON.parse(blob.body)).toEqual({ kind: 'text', text: 'a\n' });
+  });
+
+  test('rejects commit revisions and the repository pseudo revisions', async () => {
+    for (const p of [
+      `/api/files?from=${RIGHT}&to=${LEFT}`,
+      `/api/files?from=${'0'.repeat(40)}&to=${RIGHT}`,
+      `/api/tree?rev=${WORKTREE}`,
+      `/api/blob?rev=${'0'.repeat(40)}&path=a.txt`,
+    ]) {
+      const res = await send(compare, p);
+      expect(res.status).toBe(400);
+      expect(JSON.parse(res.body).error).toStartWith('invalid revision');
+    }
   });
 });
 

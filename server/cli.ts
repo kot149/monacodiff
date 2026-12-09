@@ -2,16 +2,19 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { PathCompare } from './compare.ts';
 import { GitError, Repo } from './git.ts';
-import { openPr, parsePrUrl, rememberClone } from './pr.ts';
+import { openPr, parsePrUrl, rememberClone, type PrSession } from './pr.ts';
 import { createAppServer } from './server.ts';
 
 const USAGE = `Usage: monacodiff [dir] [options]
        monacodiff <pull request URL> [dir] [options]
+       monacodiff <left> <right> [options]
 
 Show git diffs of the repository containing <dir> (default: .) in the browser.
 With a pull request URL, show the commits and changes of that pull request (needs \`gh\`).
 The PR is fetched into <dir> when it is a clone of the PR's repository, otherwise into a cache clone.
+With two files or two directories, show the differences from <left> to <right>, like \`git diff --no-index\`.
 
 Options:
   -p, --port <n>         Port to listen on (default: random free port)
@@ -47,9 +50,27 @@ async function main() {
   }
 
   const prRef = positionals.map(parsePrUrl).find((r) => r !== null) ?? null;
-  const dir = positionals.find((p) => !parsePrUrl(p)) ?? process.cwd();
-  const { repo, pr } = prRef ? await openPr(prRef, dir) : { repo: await Repo.open(dir), pr: undefined };
-  if (!prRef) await rememberClone(repo).catch(() => {});
+  const paths = positionals.filter((p) => !parsePrUrl(p));
+  if (paths.length > (prRef ? 1 : 2) || positionals.length - paths.length > 1) {
+    console.error(`monacodiff: too many arguments\n\n${USAGE}`);
+    process.exit(2);
+  }
+
+  let source: Repo | PathCompare;
+  let pr: PrSession | undefined;
+  let label: string;
+  if (paths.length === 2) {
+    const compare = await PathCompare.open(paths[0], paths[1]);
+    source = compare;
+    label = `${compare.info.left} ↔ ${compare.info.right}`;
+  } else {
+    const dir = paths[0] ?? process.cwd();
+    const opened = prRef ? await openPr(prRef, dir) : { repo: await Repo.open(dir), pr: undefined };
+    if (!prRef) await rememberClone(opened.repo).catch(() => {});
+    source = opened.repo;
+    pr = opened.pr;
+    label = opened.repo.root;
+  }
   const staticDir = fileURLToPath(new URL('../dist', import.meta.url));
   if (!values['api-only'] && !existsSync(staticDir)) {
     console.error(`monacodiff: ${staticDir} not found. Run \`bun run build\` first.`);
@@ -57,7 +78,7 @@ async function main() {
   }
 
   const server = createAppServer({
-    repo,
+    source,
     staticDir: values['api-only'] ? null : staticDir,
     base: values.base,
     pr,
@@ -67,7 +88,7 @@ async function main() {
     const addr = server.address();
     const port = typeof addr === 'object' && addr ? addr.port : values.port;
     const url = `http://127.0.0.1:${port}/`;
-    console.log(`monacodiff: ${repo.root}\n  ${url}\n  Ctrl-C to stop`);
+    console.log(`monacodiff: ${label}\n  ${url}\n  Ctrl-C to stop`);
     if (!values['api-only'] && values.open) openBrowser(url);
   });
 }

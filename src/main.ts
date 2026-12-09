@@ -1,6 +1,7 @@
 import './style.css';
 import {
   DEFAULT_VIEW_SETTINGS,
+  RIGHT,
   THEMES,
   WORKTREE,
   type Theme,
@@ -10,7 +11,7 @@ import {
 } from '../shared/types.ts';
 import { api } from './api.ts';
 import { branchItems, CommitTree } from './commitTree.ts';
-import { pathItems, showCopyMenu } from './contextMenu.ts';
+import { compareItems, pathItems, showCopyMenu } from './contextMenu.ts';
 import { Explorer } from './explorer.ts';
 import { Section } from './section.ts';
 import { h, loadingRow, type Child } from './dom.ts';
@@ -37,7 +38,7 @@ const commitTree = new CommitTree((sel) => {
   selection = sel;
   void loadFiles(false);
 });
-const fileMenu = (path: string) => pathItems(state?.root, path);
+const fileMenu = (path: string) => (state?.compare ? compareItems(state.compare, path) : pathItems(state?.root, path));
 const fileTree = new FileTree((file) => openFile(file), fileMenu);
 const viewer = new Viewer(options, fileMenu);
 
@@ -206,15 +207,17 @@ const splitters = [0, 1].map(() =>
 const sidebar = h('aside', { class: 'sidebar' }, panes[0].el, splitters[0], panes[1].el, splitters[1], panes[2].el);
 const vSplitter = h('div', { class: 'splitter vertical', role: 'separator', 'aria-orientation': 'vertical' });
 
+const isOpen = (p: Section) => !p.el.hidden && !p.isCollapsed();
+
 /**
  * The lowest open pane takes the remaining height; the others keep their own height.
  * A splitter is shown only below an open pane that has the filling pane somewhere under it.
  */
 function updateLayout() {
-  const fill = panes.map((p) => !p.isCollapsed()).lastIndexOf(true);
+  const fill = panes.map(isOpen).lastIndexOf(true);
   panes.forEach((p, i) => p.el.classList.toggle('fill', i === fill));
   splitters.forEach((sp, i) => {
-    sp.hidden = panes[i].isCollapsed() || i >= fill;
+    sp.hidden = !isOpen(panes[i]) || i >= fill;
   });
 }
 updateLayout();
@@ -268,7 +271,7 @@ dragResize(
 );
 /** Height a pane may take while the other open panes keep at least 80px each. */
 function maxPaneHeight(i: number): number {
-  const others = panes.reduce((n, p, j) => (j === i ? n : n + (p.isCollapsed() ? p.el.offsetHeight : 80)), 0);
+  const others = panes.reduce((n, p, j) => (j === i ? n : n + (isOpen(p) ? 80 : p.el.offsetHeight)), 0);
   return sidebar.clientHeight - others;
 }
 
@@ -351,7 +354,10 @@ function openPath(path: string) {
   );
 }
 
-/** Loads the explorer's file list for the selection's end revision; commit trees never change, so only the working tree is reloaded. */
+/** Whether `rev` is read from disk and can change between refreshes, unlike a commit. */
+const onDisk = (rev: string) => rev === WORKTREE || rev === RIGHT;
+
+/** Loads the explorer's file list for the selection's end revision; commit trees never change, so only files on disk are reloaded. */
 async function loadTree(force: boolean) {
   if (!target || explorerPane.isCollapsed()) return;
   const rev = target.to;
@@ -360,7 +366,8 @@ async function loadTree(force: boolean) {
   try {
     const paths = await explorerPane.track(api.tree(rev));
     if (target?.to !== rev) return;
-    explorer.setPaths(paths, rev === WORKTREE ? 'working tree' : rev.slice(0, 7), !force);
+    const label = rev === WORKTREE ? 'working tree' : rev === RIGHT ? 'right' : rev.slice(0, 7);
+    explorer.setPaths(paths, label, !force);
   } catch (err) {
     treeRev = null;
     showError(err);
@@ -395,7 +402,7 @@ async function loadFiles(keepView: boolean) {
   );
 
   explorer.setChanges(files);
-  void loadTree(keepView && target.to === WORKTREE);
+  void loadTree(keepView && onDisk(target.to));
 
   // A file opened from the explorer stays open when the selection does not change it.
   const keep =
@@ -424,8 +431,14 @@ async function refresh(initial = false, fetchPr = false) {
     return;
   }
   repoTitle.textContent = state.name;
-  repoTitle.title = state.root;
-  if (state.pr) {
+  repoTitle.title = state.compare ? `${state.compare.left}\n${state.compare.right}` : state.root;
+  commitsPane.el.hidden = !!state.compare;
+  updateLayout();
+  if (state.compare) {
+    prLink.hidden = true;
+    branchTitle.textContent = '';
+    document.title = `${state.name} · monacodiff`;
+  } else if (state.pr) {
     prLink.textContent = `#${state.pr.number} ${state.pr.title}`;
     prLink.href = state.pr.url;
     prLink.title = `${state.pr.state} · ${state.pr.author}`;
@@ -448,6 +461,7 @@ async function refresh(initial = false, fetchPr = false) {
   } else if (!validSelection(state, selection)) {
     selection = defaultSelection(state);
   }
+  if (state.compare) selection = null;
   commitTree.update(state, selection);
   await loadFiles(!initial);
 }

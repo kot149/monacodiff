@@ -282,7 +282,8 @@ body.resizing .splitter {
   height: 30%;
 }
 
-.splitter[hidden] {
+.splitter[hidden],
+.section[hidden] {
   display: none;
 }
 

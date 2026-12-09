@@ -1,7 +1,8 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { EMPTY, WORKTREE } from '../shared/types.ts';
+import { EMPTY, LEFT, RIGHT, WORKTREE } from '../shared/types.ts';
+import { PathCompare } from './compare.ts';
 import type { Repo } from './git.ts';
 import type { PrSession } from './pr.ts';
 import { loadSettings, sanitizeView, updateSettings } from './settings.ts';
@@ -19,7 +20,7 @@ const MIME: Record<string, string> = {
 const REV = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 
 export interface ServerOptions {
-  repo: Repo;
+  source: Repo | PathCompare;
   staticDir: string | null;
   base?: string;
   maxCommits: number;
@@ -34,8 +35,9 @@ class HttpError extends Error {
   }
 }
 
-function rev(value: string | null, allowed: string[]): string {
-  if (value && (REV.test(value) || allowed.includes(value))) return value;
+/** Checks a revision parameter: a full sha or one of `allowed`; with `pseudoOnly`, only `allowed`. */
+function rev(value: string | null, allowed: string[], pseudoOnly = false): string {
+  if (value && ((!pseudoOnly && REV.test(value)) || allowed.includes(value))) return value;
   throw new HttpError(400, `invalid revision: ${value}`);
 }
 
@@ -79,7 +81,12 @@ async function serveStatic(dir: string, urlPath: string, res: ServerResponse) {
 }
 
 export function createAppServer(opts: ServerOptions): Server {
-  const { repo } = opts;
+  const { source } = opts;
+  // A path comparison has only its two sides as revisions, never commits.
+  const compare = source instanceof PathCompare;
+  const revs = compare
+    ? { from: [LEFT], to: [RIGHT], any: [LEFT, RIGHT] }
+    : { from: [EMPTY], to: [WORKTREE], any: [EMPTY, WORKTREE] };
   return createServer(async (req, res) => {
     try {
       if (!isLocalHost(req)) throw new HttpError(403, 'forbidden host');
@@ -105,18 +112,19 @@ export function createAppServer(opts: ServerOptions): Server {
       }
       if (req.method !== 'GET') throw new HttpError(405, 'method not allowed');
 
+      const param = (name: string, allowed: string[]) => rev(q.get(name), allowed, compare);
       switch (url.pathname) {
         case '/api/state':
           if (opts.pr && q.get('fetch') === '1') await opts.pr.fetch();
-          return sendJson(res, 200, await repo.state({ base: opts.base, maxCommits: opts.maxCommits, pr: opts.pr }));
+          return sendJson(res, 200, await source.state({ base: opts.base, maxCommits: opts.maxCommits, pr: opts.pr }));
         case '/api/files':
-          return sendJson(res, 200, await repo.files(rev(q.get('from'), [EMPTY]), rev(q.get('to'), [WORKTREE])));
+          return sendJson(res, 200, await source.files(param('from', revs.from), param('to', revs.to)));
         case '/api/tree':
-          return sendJson(res, 200, await repo.tree(rev(q.get('rev'), [EMPTY, WORKTREE])));
+          return sendJson(res, 200, await source.tree(param('rev', revs.any)));
         case '/api/blob': {
           const p = q.get('path');
           if (!p) throw new HttpError(400, 'missing path');
-          return sendJson(res, 200, await repo.blob(rev(q.get('rev'), [EMPTY, WORKTREE]), p));
+          return sendJson(res, 200, await source.blob(param('rev', revs.any), p));
         }
       }
       if (url.pathname.startsWith('/api/')) throw new HttpError(404, 'not found');

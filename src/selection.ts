@@ -1,4 +1,4 @@
-import { EMPTY, WORKTREE, type Commit, type RepoState } from '../shared/types.ts';
+import { EMPTY, LEFT, RIGHT, WORKTREE, type Commit, type RepoState } from '../shared/types.ts';
 
 /** Row id in the commit list: the working tree pseudo row or a commit sha. */
 export type RowId = typeof WORKTREE | string;
@@ -34,9 +34,20 @@ export function selectedRange(state: RepoState, sel: Selection | null): [number,
 
 /**
  * Turns a contiguous selection into a diff: from the parent of the oldest selected commit to the newest one,
- * or to the working tree when it is part of the selection.
+ * or to the working tree when it is part of the selection. A path comparison has one diff and no selection.
  */
 export function diffTarget(state: RepoState, sel: Selection | null): DiffTarget | null {
+  if (state.compare) {
+    const { kind, left, right } = state.compare;
+    return {
+      from: LEFT,
+      to: RIGHT,
+      label: kind === 'dir' ? 'Directory comparison' : 'File comparison',
+      detail: `${left} → ${right}`,
+      commits: [],
+      worktree: false,
+    };
+  }
   const range = selectedRange(state, sel);
   if (!range) return null;
   const [lo, hi] = range;

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { EMPTY, WORKTREE, type Commit, type RepoState } from '../shared/types.ts';
+import { EMPTY, LEFT, RIGHT, WORKTREE, type Commit, type RepoState } from '../shared/types.ts';
 import { diffTarget, rowIds, selectedRange } from './selection.ts';
 
 function commit(sha: string, parents: string[]): Commit {
@@ -19,6 +19,7 @@ function branchState(overrides: Partial<RepoState> = {}): RepoState {
   return {
     name: 'repo',
     pr: null,
+    compare: null,
     root: '/repo',
     branch: 'feature',
     head: 'c3',
@@ -148,6 +149,24 @@ describe('diffTarget', () => {
       to: 'c3',
       label: '#12 Add feature',
       detail: 'main...feature (3 commits)',
+      worktree: false,
+    });
+  });
+
+  test('compares the two sides of a path comparison regardless of the selection', () => {
+    const state = branchState({
+      compare: { kind: 'dir', left: '/a', right: '/b' },
+      commits: [],
+      head: null,
+      base: null,
+      mergeBase: null,
+    });
+    expect(diffTarget(state, null)).toEqual({
+      from: LEFT,
+      to: RIGHT,
+      label: 'Directory comparison',
+      detail: '/a → /b',
+      commits: [],
       worktree: false,
     });
   });

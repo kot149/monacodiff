@@ -170,6 +170,7 @@ export class Repo {
     return {
       name: path.basename(this.root),
       pr: null,
+      compare: null,
       root: this.root,
       branch,
       head,
@@ -191,6 +192,7 @@ export class Repo {
     return {
       name: pr.info.repo,
       pr: pr.info,
+      compare: null,
       root: this.root,
       branch: pr.info.headRefName,
       head,
@@ -304,36 +306,42 @@ export class Repo {
   async blob(rev: string, rel: string): Promise<Blob> {
     if (rev === EMPTY) return { kind: 'missing' };
     this.assertWorktree(rev);
-    let buf: Buffer;
-    if (rev === WORKTREE) {
-      const abs = path.resolve(this.root, rel);
-      if (abs !== this.root && !abs.startsWith(path.join(this.root, path.sep)))
-        throw new GitError(`path outside repository: ${rel}`);
-      let st;
-      try {
-        st = await lstat(abs);
-      } catch {
-        return { kind: 'missing' };
-      }
-      if (st.isSymbolicLink()) return { kind: 'text', text: await readlink(abs) };
-      if (!st.isFile()) return { kind: 'missing' };
-      const real = await realpath(abs);
-      if (!real.startsWith(path.join(await realpath(this.root), path.sep)))
-        throw new GitError(`path outside repository: ${rel}`);
-      if (st.size > MAX_BLOB_BYTES) return { kind: 'tooLarge', size: st.size };
-      buf = await readFile(abs);
-    } else {
-      const spec = `${rev}:${rel}`;
-      const size = await gitOk(this.root, ['cat-file', '-s', spec]);
-      if (size === null) return { kind: 'missing' };
-      if (Number(size) > MAX_BLOB_BYTES) return { kind: 'tooLarge', size: Number(size) };
-      // Submodule entries are commits, not blobs; show the pinned commit like `git diff` does.
-      const type = await gitOk(this.root, ['cat-file', '-t', spec]);
-      if (type === 'commit')
-        return { kind: 'text', text: `Subproject commit ${await gitOk(this.root, ['rev-parse', spec])}\n` };
-      buf = await git(this.root, ['cat-file', 'blob', spec]);
-    }
-    if (buf.subarray(0, 8000).includes(0)) return { kind: 'binary' };
-    return { kind: 'text', text: new TextDecoder('utf-8').decode(buf) };
+    if (rev === WORKTREE) return readFileBlob(this.root, rel);
+    const spec = `${rev}:${rel}`;
+    const size = await gitOk(this.root, ['cat-file', '-s', spec]);
+    if (size === null) return { kind: 'missing' };
+    if (Number(size) > MAX_BLOB_BYTES) return { kind: 'tooLarge', size: Number(size) };
+    // Submodule entries are commits, not blobs; show the pinned commit like `git diff` does.
+    const type = await gitOk(this.root, ['cat-file', '-t', spec]);
+    if (type === 'commit')
+      return { kind: 'text', text: `Subproject commit ${await gitOk(this.root, ['rev-parse', spec])}\n` };
+    return decodeBlob(await git(this.root, ['cat-file', 'blob', spec]));
   }
+}
+
+function decodeBlob(buf: Buffer): Blob {
+  if (buf.subarray(0, 8000).includes(0)) return { kind: 'binary' };
+  return { kind: 'text', text: new TextDecoder('utf-8').decode(buf) };
+}
+
+/**
+ * Reads the file `rel` under the directory `root` from disk. A symlink is shown as its target, like git does.
+ * Paths that leave `root`, also through a symlinked directory, are refused.
+ */
+export async function readFileBlob(root: string, rel: string): Promise<Blob> {
+  const abs = path.resolve(root, rel);
+  if (abs !== root && !abs.startsWith(path.join(root, path.sep))) throw new GitError(`path outside repository: ${rel}`);
+  let st;
+  try {
+    st = await lstat(abs);
+  } catch {
+    return { kind: 'missing' };
+  }
+  if (st.isSymbolicLink()) return { kind: 'text', text: await readlink(abs) };
+  if (!st.isFile()) return { kind: 'missing' };
+  const real = await realpath(abs);
+  if (!real.startsWith(path.join(await realpath(root), path.sep)))
+    throw new GitError(`path outside repository: ${rel}`);
+  if (st.size > MAX_BLOB_BYTES) return { kind: 'tooLarge', size: st.size };
+  return decodeBlob(await readFile(abs));
 }

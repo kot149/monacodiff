@@ -1,3 +1,4 @@
+import type { CompareInfo } from '../shared/types.ts';
 import { h } from './dom.ts';
 
 export interface CopyItem {
@@ -72,6 +73,22 @@ export function showCopyMenu(e: MouseEvent, items: CopyItem[]) {
   menu.style.left = `${Math.max(0, Math.min(e.clientX, window.innerWidth - width - 4))}px`;
   menu.style.top = `${Math.max(0, Math.min(e.clientY, window.innerHeight - height - 4))}px`;
   buttons[0].focus();
+}
+
+/** Items copying a path of a comparison and its full path on each side; a file comparison has one file per side. */
+export function compareItems(compare: CompareInfo, path: string): CopyItem[] {
+  if (compare.kind === 'file') {
+    return [
+      { label: 'Copy left path', text: compare.left },
+      { label: 'Copy right path', text: compare.right },
+    ];
+  }
+  const join = (root: string) => `${root.replace(/\/+$/, '')}/${path}`;
+  return [
+    { label: 'Copy relative path', text: path },
+    { label: 'Copy left path', text: join(compare.left) },
+    { label: 'Copy right path', text: join(compare.right) },
+  ];
 }
 
 /** Items copying a repository-relative path and the same path joined to the repository root. */
