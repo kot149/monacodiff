@@ -1,9 +1,9 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { EMPTY, LEFT, RIGHT, WORKTREE } from '../shared/types.ts';
 import { PathCompare } from './compare.ts';
-import type { Repo } from './git.ts';
+import { Repo } from './git.ts';
 import type { PrSession } from './pr.ts';
 import { loadSettings, sanitizeView, updateSettings } from './settings.ts';
 
@@ -61,6 +61,20 @@ function isLocalHost(req: IncomingMessage): boolean {
   return host === '127.0.0.1' || host === 'localhost' || host === '[::1]';
 }
 
+/** Opens a repository nested below `source`, refusing paths that leave it through `..` or symlinks. */
+async function openNestedRepo(source: Repo | PathCompare, rel: string): Promise<Repo | null> {
+  if (!(source instanceof Repo) || !rel || path.isAbsolute(rel)) return null;
+  try {
+    const outer = await realpath(source.root);
+    const dir = await realpath(path.resolve(source.root, rel));
+    if (!dir.startsWith(outer + path.sep)) return null;
+    const repo = await Repo.open(dir);
+    return (await realpath(repo.root)) === dir ? repo : null;
+  } catch {
+    return null;
+  }
+}
+
 async function serveStatic(dir: string, urlPath: string, res: ServerResponse) {
   let rel = decodeURIComponent(urlPath);
   if (rel === '/' || rel === '') rel = '/index.html';
@@ -87,6 +101,18 @@ export function createAppServer(opts: ServerOptions): Server {
   const revs = compare
     ? { from: [LEFT], to: [RIGHT], any: [LEFT, RIGHT] }
     : { from: [EMPTY], to: [WORKTREE], any: [EMPTY, WORKTREE] };
+  /** Nested repositories named by changed files, opened on demand. Missing ones are retried on the next request. */
+  const nestedRepos = new Map<string, Promise<Repo | null>>();
+  function nestedRepo(rel: string): Promise<Repo | null> {
+    const cached = nestedRepos.get(rel);
+    if (cached) return cached;
+    const repo = openNestedRepo(source, rel).then((opened) => {
+      if (!opened) nestedRepos.delete(rel);
+      return opened;
+    });
+    nestedRepos.set(rel, repo);
+    return repo;
+  }
   return createServer(async (req, res) => {
     try {
       if (!isLocalHost(req)) throw new HttpError(403, 'forbidden host');
@@ -124,6 +150,17 @@ export function createAppServer(opts: ServerOptions): Server {
         case '/api/blob': {
           const p = q.get('path');
           if (!p) throw new HttpError(400, 'missing path');
+          const repoRel = q
+            .get('repo')
+            ?.replaceAll('\\', '/')
+            .replace(/^\/+|\/+$/g, '');
+          if (repoRel) {
+            const nested = await nestedRepo(repoRel);
+            if (!nested) throw new HttpError(400, 'invalid repository path');
+            const inner = p.startsWith(`${repoRel}/`) ? p.slice(repoRel.length + 1) : null;
+            if (inner === null) throw new HttpError(400, 'path outside repository');
+            return sendJson(res, 200, await nested.blob(param('rev', revs.any), inner));
+          }
           return sendJson(res, 200, await source.blob(param('rev', revs.any), p));
         }
       }

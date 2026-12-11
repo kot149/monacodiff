@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { LEFT, RIGHT, WORKTREE } from '../shared/types.ts';
+import { EMPTY, LEFT, RIGHT, WORKTREE } from '../shared/types.ts';
 import { PathCompare } from './compare.ts';
 import { Repo } from './git.ts';
 import { createAppServer } from './server.ts';
@@ -147,6 +147,68 @@ describe('API', () => {
     expect((await send(api, '/api/nope')).status).toBe(404);
     expect((await send(api, '/api/state', { method: 'POST' })).status).toBe(405);
     expect((await send(api, '/index.html')).status).toBe(404);
+  });
+});
+
+describe('API for nested repositories', () => {
+  let outer: TestRepo;
+  let nestedServer: Server;
+  let nestedHead: string;
+
+  beforeAll(async () => {
+    outer = await TestRepo.create();
+    await outer.write('root.txt', 'root\n');
+    outer.commit('first');
+    await outer.write('nested/n.txt', 'old\n');
+    outer.git('-C', path.join(outer.dir, 'nested'), 'init', '--quiet');
+    outer.git('-C', path.join(outer.dir, 'nested'), 'add', '-A');
+    outer.git('-C', path.join(outer.dir, 'nested'), 'commit', '--quiet', '-m', 'n');
+    nestedHead = outer.git('-C', path.join(outer.dir, 'nested'), 'rev-parse', 'HEAD');
+    await outer.write('nested/n.txt', 'new\n');
+    nestedServer = await listen(
+      createAppServer({ source: await Repo.open(outer.dir), staticDir: null, maxCommits: 10 }),
+    );
+  });
+
+  afterAll(async () => {
+    nestedServer.close();
+    await outer.remove();
+  });
+
+  test('lists nested files and reads either side from the nested repository', async () => {
+    const files = await send(nestedServer, `/api/files?from=${EMPTY}&to=${WORKTREE}`);
+    expect(JSON.parse(files.body)).toEqual([
+      {
+        status: 'M',
+        path: 'nested/n.txt',
+        additions: 1,
+        deletions: 1,
+        repo: 'nested',
+        fromRev: nestedHead,
+        toRev: WORKTREE,
+        phase: 'uncommitted',
+      },
+      { status: 'A', path: 'root.txt', additions: 1, deletions: 0 },
+    ]);
+
+    const oldBlob = await send(nestedServer, `/api/blob?rev=${nestedHead}&path=nested/n.txt&repo=nested`);
+    expect(JSON.parse(oldBlob.body)).toEqual({ kind: 'text', text: 'old\n' });
+    const newBlob = await send(nestedServer, `/api/blob?rev=${WORKTREE}&path=nested/n.txt&repo=nested`);
+    expect(JSON.parse(newBlob.body)).toEqual({ kind: 'text', text: 'new\n' });
+  });
+
+  test('rejects repository paths that are not a nested repository', async () => {
+    for (const repoRel of ['..', 'nope', path.basename(outer.dir)]) {
+      const res = await send(
+        nestedServer,
+        `/api/blob?rev=WORKTREE&path=nested/n.txt&repo=${encodeURIComponent(repoRel)}`,
+      );
+      expect(res.status).toBe(400);
+      expect(JSON.parse(res.body)).toEqual({ error: 'invalid repository path' });
+    }
+    const outside = await send(nestedServer, `/api/blob?rev=WORKTREE&path=root.txt&repo=nested`);
+    expect(outside.status).toBe(400);
+    expect(JSON.parse(outside.body)).toEqual({ error: 'path outside repository' });
   });
 });
 

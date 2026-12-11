@@ -87,6 +87,9 @@ export interface RepoState {
 
 export type FileStatus = 'A' | 'M' | 'D' | 'R' | 'C' | 'T' | 'U';
 
+/** Which part of a submodule or nested repository a change comes from. */
+export type ChangePhase = 'committed' | 'uncommitted';
+
 export interface ChangedFile {
   status: FileStatus;
   path: string;
@@ -95,6 +98,26 @@ export interface ChangedFile {
   deletions: number | null;
   /** Set on files opened from the explorer that the selected diff does not touch. */
   unchanged?: boolean;
+  /** Path of the nested repository this file belongs to, relative to the outer repository root. */
+  repo?: string;
+  /** Revisions of that nested repository for the original and modified sides. */
+  fromRev?: string;
+  toRev?: string;
+  /** Set when the file is part of a submodule's committed or uncommitted changes. */
+  phase?: ChangePhase;
+}
+
+/** Row identity in the Changes pane; the same path can appear once per phase. */
+export function changedFileKey(file: Pick<ChangedFile, 'path' | 'phase'>): string {
+  return file.phase ? `${file.phase}:${file.path}` : file.path;
+}
+
+/** Reads a key produced by `changedFileKey`. */
+export function parseChangedFileKey(key: string): { path: string; phase?: ChangePhase } {
+  for (const phase of ['committed', 'uncommitted'] as const) {
+    if (key.startsWith(`${phase}:`)) return { phase, path: key.slice(phase.length + 1) };
+  }
+  return { path: key };
 }
 
 export type Blob =

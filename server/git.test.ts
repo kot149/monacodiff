@@ -89,7 +89,7 @@ describe('Repo.files', () => {
     expect(await repo.files(EMPTY, c1)).toEqual([{ status: 'A', path: 'a.txt', additions: 1, deletions: 0 }]);
   });
 
-  test('includes untracked files in the working tree but skips ignored files and nested repositories', async () => {
+  test('includes untracked files and nested repositories but skips ignored files', async () => {
     const r = await newRepo();
     await r.write('.gitignore', 'ignored.txt\n');
     await r.write('a.txt', 'a\n');
@@ -105,7 +105,128 @@ describe('Repo.files', () => {
     expect(await repo.files(head, WORKTREE)).toEqual([
       { status: 'M', path: 'a.txt', additions: 1, deletions: 0 },
       { status: 'A', path: 'empty.txt', additions: 0, deletions: 0 },
+      {
+        status: 'A',
+        path: 'nested/inner.txt',
+        additions: 1,
+        deletions: 0,
+        repo: 'nested',
+        fromRev: EMPTY,
+        toRev: WORKTREE,
+        phase: 'uncommitted',
+      },
       { status: 'A', path: 'untracked.txt', additions: 2, deletions: 0 },
+    ]);
+  });
+
+  test('shows changes inside a nested repository from its HEAD to its working tree', async () => {
+    const r = await newRepo();
+    await r.write('root.txt', 'root\n');
+    r.commit('first');
+    await r.write('nested/n.txt', 'n\n');
+    r.git('-C', path.join(r.dir, 'nested'), 'init', '--quiet');
+    r.git('-C', path.join(r.dir, 'nested'), 'add', '-A');
+    r.git('-C', path.join(r.dir, 'nested'), 'commit', '--quiet', '-m', 'n');
+    const inner = r.git('-C', path.join(r.dir, 'nested'), 'rev-parse', 'HEAD');
+    await r.write('nested/n.txt', 'n\nmore\n');
+
+    const repo = await Repo.open(r.dir);
+    expect(await repo.files(EMPTY, WORKTREE)).toEqual([
+      {
+        status: 'M',
+        path: 'nested/n.txt',
+        additions: 1,
+        deletions: 0,
+        repo: 'nested',
+        fromRev: inner,
+        toRev: WORKTREE,
+        phase: 'uncommitted',
+      },
+      { status: 'A', path: 'root.txt', additions: 1, deletions: 0 },
+    ]);
+  });
+
+  test('shows submodule commits as the files they change', async () => {
+    const sub = await newRepo();
+    await sub.write('a.txt', '1\n');
+    sub.commit('one');
+    await sub.write('a.txt', '1\n2\n');
+    const old = sub.commit('two');
+
+    const r = await newRepo();
+    await r.write('root.txt', 'root\n');
+    r.commit('first');
+    r.git('-c', 'protocol.file.allow=always', 'submodule', 'add', sub.dir, 'sub');
+    const pointer = r.commit('add submodule');
+    await sub.write('a.txt', '1\n2\n3\n');
+    const updated = sub.commit('three');
+    r.git('-C', path.join(r.dir, 'sub'), 'fetch', '--quiet', 'origin');
+    r.git('-C', path.join(r.dir, 'sub'), 'checkout', '--quiet', updated);
+
+    const repo = await Repo.open(r.dir);
+    expect(await repo.files(pointer, WORKTREE)).toEqual([
+      {
+        status: 'M',
+        path: 'sub/a.txt',
+        additions: 1,
+        deletions: 0,
+        repo: 'sub',
+        fromRev: old,
+        toRev: updated,
+        phase: 'committed',
+      },
+    ]);
+
+    await r.write('sub/a.txt', '1\n2\n3\n4\n');
+    expect(await repo.files(pointer, WORKTREE)).toEqual([
+      {
+        status: 'M',
+        path: 'sub/a.txt',
+        additions: 1,
+        deletions: 0,
+        repo: 'sub',
+        fromRev: old,
+        toRev: updated,
+        phase: 'committed',
+      },
+      {
+        status: 'M',
+        path: 'sub/a.txt',
+        additions: 1,
+        deletions: 0,
+        repo: 'sub',
+        fromRev: updated,
+        toRev: WORKTREE,
+        phase: 'uncommitted',
+      },
+    ]);
+
+    r.git('add', 'sub');
+    const bumped = r.commit('bump submodule');
+    expect(await repo.files(pointer, bumped)).toEqual([
+      {
+        status: 'M',
+        path: 'sub/a.txt',
+        additions: 1,
+        deletions: 0,
+        repo: 'sub',
+        fromRev: old,
+        toRev: updated,
+      },
+    ]);
+
+    // The parent already records the new commit, so only edits on top of it remain.
+    expect(await repo.files(bumped, WORKTREE)).toEqual([
+      {
+        status: 'M',
+        path: 'sub/a.txt',
+        additions: 1,
+        deletions: 0,
+        repo: 'sub',
+        fromRev: updated,
+        toRev: WORKTREE,
+        phase: 'uncommitted',
+      },
     ]);
   });
 
