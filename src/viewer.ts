@@ -147,6 +147,13 @@ export class Viewer {
     this.header.replaceChildren(
       ...nodes([
         file.unchanged ? null : h('span', { class: `status status-${file.status}` }, file.status),
+        file.phase
+          ? h(
+              'span',
+              { class: 'badge', title: file.phase === 'committed' ? 'Committed in submodule' : 'Uncommitted' },
+              file.phase === 'committed' ? 'committed' : 'uncommitted',
+            )
+          : null,
         file.oldPath
           ? h(
               'span',
@@ -198,13 +205,19 @@ export class Viewer {
   }
 
   private async load(seq: number, file: ChangedFile, from: string, to: string, keepView: boolean): Promise<void> {
-    const key = `${from}:${to}:${file.oldPath ?? ''}:${file.path}`;
+    // Files inside a submodule or a nested repository are read from that repository at its own revisions.
+    const repo = file.repo;
+    const fromRev = file.fromRev ?? from;
+    const toRev = file.toRev ?? to;
+    const key = `${repo ?? ''}:${fromRev}:${toRev}:${file.oldPath ?? ''}:${file.path}`;
     // A file the selection does not touch is the same on both sides, so one read is enough.
     const [orig, mod] = file.unchanged
-      ? await api.blob(to, file.path).then((b) => [b, b])
+      ? await api.blob(toRev, file.path, repo).then((b) => [b, b])
       : await Promise.all([
-          file.status === 'A' ? Promise.resolve<Blob>({ kind: 'missing' }) : api.blob(from, file.oldPath ?? file.path),
-          file.status === 'D' ? Promise.resolve<Blob>({ kind: 'missing' }) : api.blob(to, file.path),
+          file.status === 'A'
+            ? Promise.resolve<Blob>({ kind: 'missing' })
+            : api.blob(fromRev, file.oldPath ?? file.path, repo),
+          file.status === 'D' ? Promise.resolve<Blob>({ kind: 'missing' }) : api.blob(toRev, file.path, repo),
         ]);
     if (seq !== this.seq) return;
 

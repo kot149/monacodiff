@@ -4,6 +4,8 @@ import {
   RIGHT,
   THEMES,
   WORKTREE,
+  changedFileKey,
+  parseChangedFileKey,
   type Theme,
   type ChangedFile,
   type RepoState,
@@ -29,7 +31,7 @@ let state: RepoState | null = null;
 let selection: Selection | null = null;
 let target: DiffTarget | null = null;
 let files: ChangedFile[] = [];
-let currentPath: string | null = null;
+let currentKey: string | null = null;
 let currentFile: ChangedFile | null = null;
 let treeRev: string | null = null;
 let loadSeq = 0;
@@ -314,7 +316,7 @@ function showError(err: unknown) {
 function writeHash() {
   const params = new URLSearchParams();
   if (selection) params.set('sel', `${selection.anchor}..${selection.focus}`);
-  if (currentPath) params.set('file', currentPath);
+  if (currentKey) params.set('file', currentKey);
   history.replaceState(null, '', `#${params}`);
 }
 
@@ -338,9 +340,9 @@ function validSelection(s: RepoState, sel: Selection | null): sel is Selection {
 
 function openFile(file: ChangedFile, keepView = false) {
   if (!target) return;
-  currentPath = file.path;
+  currentKey = changedFileKey(file);
   currentFile = file;
-  fileTree.setCurrent(file.path);
+  fileTree.setCurrent(currentKey);
   // Periodic refreshes reopen the same file; revealing again would undo the user's scrolling in the explorer.
   if (!keepView) explorer.reveal(file.path);
   writeHash();
@@ -406,13 +408,13 @@ async function loadFiles(keepView: boolean) {
 
   // A file opened from the explorer stays open when the selection does not change it.
   const keep =
-    files.find((f) => f.path === currentPath) ??
-    (currentFile?.unchanged && currentFile.path === currentPath ? currentFile : undefined);
-  fileTree.setFiles(files, keep && !keep.unchanged ? keep.path : null);
+    files.find((f) => changedFileKey(f) === currentKey) ??
+    (currentFile?.unchanged && changedFileKey(currentFile) === currentKey ? currentFile : undefined);
+  fileTree.setFiles(files, keep && !keep.unchanged ? currentKey : null);
   const next = keep ?? fileTree.order()[0];
   if (next) openFile(next, keepView && !!keep);
   else {
-    currentPath = null;
+    currentKey = null;
     writeHash();
     viewer.showPlaceholder(
       target.worktree && target.commits.length === 0 && !state.dirty ? 'Working tree is clean' : 'No changes',
@@ -454,9 +456,17 @@ async function refresh(initial = false, fetchPr = false) {
   if (initial) {
     const fromHash = readHash();
     selection = validSelection(state, fromHash.sel) ? fromHash.sel : defaultSelection(state);
-    currentPath = fromHash.file;
-    currentFile = fromHash.file
-      ? { status: 'M', path: fromHash.file, additions: null, deletions: null, unchanged: true }
+    const fromFile = fromHash.file ? parseChangedFileKey(fromHash.file) : null;
+    currentKey = fromHash.file;
+    currentFile = fromFile
+      ? {
+          status: 'M',
+          path: fromFile.path,
+          ...(fromFile.phase && { phase: fromFile.phase }),
+          additions: null,
+          deletions: null,
+          unchanged: true,
+        }
       : null;
   } else if (!validSelection(state, selection)) {
     selection = defaultSelection(state);

@@ -5,6 +5,7 @@ import {
   EMPTY,
   WORKTREE,
   type Blob,
+  type ChangePhase,
   type ChangedFile,
   type Commit,
   type FileStatus,
@@ -236,27 +237,51 @@ export class Repo {
     return rev === EMPTY ? this.emptyTree : rev;
   }
 
+  /** Changed files from `from` to `to`, including changes inside submodules and nested repositories. */
   async files(from: string, to: string): Promise<ChangedFile[]> {
+    this.assertWorktree(to);
+    return this.filesAt(from, to, '', '', new Set([await realpath(this.root)]));
+  }
+
+  /**
+   * Files of one repository, with `prefix` and `repoRel` naming where it sits under the outer repository.
+   * A submodule is diffed between its recorded commits (or its committed and uncommitted changes), and an
+   * untracked nested repository between its HEAD and its working tree. `phase` labels files of a nested
+   * repository by the part of its history they come from.
+   */
+  private async filesAt(
+    from: string,
+    to: string,
+    prefix: string,
+    repoRel: string,
+    seen: Set<string>,
+    phase?: ChangePhase,
+  ): Promise<ChangedFile[]> {
     this.assertWorktree(to);
     const range = to === WORKTREE ? [this.treeish(from)] : [this.treeish(from), to];
     const common = ['diff', '-M', '-z', '--no-color', '--no-ext-diff', '--ignore-submodules=none'];
-    const [nameStatus, numstat] = await Promise.all([
-      gitText(this.root, [...common, '--name-status', ...range, '--']),
+    const [raw, numstat] = await Promise.all([
+      gitText(this.root, [...common, '--raw', '--abbrev=64', ...range, '--']),
       gitText(this.root, [...common, '--numstat', ...range, '--']),
     ]);
 
     const files = new Map<string, ChangedFile>();
-    const ns = nameStatus.split('\0');
-    for (let i = 0; i < ns.length - 1;) {
-      const code = ns[i++];
-      const status = code[0] as FileStatus;
-      if (status === 'R' || status === 'C') {
-        const oldPath = ns[i++];
-        const newPath = ns[i++];
-        files.set(newPath, { status, path: newPath, oldPath, additions: null, deletions: null });
-      } else {
-        const p = ns[i++];
-        files.set(p, { status, path: p, additions: null, deletions: null });
+    /** Changed entries that point at a submodule commit on one or both sides. */
+    const gitlinks = new Map<string, { oldSha: string | null; newSha: string | null }>();
+    const records = raw.split('\0');
+    for (let i = 0; i < records.length - 1;) {
+      const meta = records[i++];
+      if (!meta.startsWith(':')) continue;
+      const [oldMode, newMode, oldSha, newSha, ...rest] = meta.slice(1).split(' ');
+      const status = (rest.at(-1) ?? '')[0] as FileStatus;
+      const oldPath = status === 'R' || status === 'C' ? records[i++] : undefined;
+      const p = records[i++];
+      files.set(p, { status, path: p, ...(oldPath && { oldPath }), additions: null, deletions: null });
+      if (oldMode === '160000' || newMode === '160000') {
+        gitlinks.set(p, {
+          oldSha: oldMode === '160000' ? oldSha : null,
+          newSha: newMode === '160000' ? newSha : null,
+        });
       }
     }
 
@@ -271,16 +296,112 @@ export class Repo {
       }
     }
 
+    const nested: ChangedFile[] = [];
+
     if (to === WORKTREE) {
       const untracked = await gitText(this.root, ['ls-files', '--others', '--exclude-standard', '-z']);
       for (const p of untracked.split('\0').filter(Boolean)) {
-        // Nested repositories are listed as "dir/"; their contents are not part of this repository.
-        if (files.has(p) || p.endsWith('/')) continue;
+        if (files.has(p)) continue;
+        // A nested repository is listed as "dir/"; show its own changes under that directory.
+        if (p.endsWith('/')) {
+          const rel = p.slice(0, -1);
+          const child = await this.child(rel, seen);
+          if (!child) continue;
+          const head = await gitOk(child.root, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']);
+          try {
+            nested.push(
+              ...(await child.filesAt(
+                head ?? EMPTY,
+                WORKTREE,
+                `${prefix}${rel}/`,
+                `${repoRel}${rel}`,
+                new Set(seen),
+                phase ?? 'uncommitted',
+              )),
+            );
+          } catch {
+            // Keep the untracked directory out of the list when its history cannot be read.
+          }
+          continue;
+        }
         files.set(p, { status: 'A', path: p, additions: await this.countLines(p), deletions: 0 });
       }
     }
 
-    return [...files.values()].toSorted((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    for (const [rel, link] of gitlinks) {
+      if (!files.has(rel)) continue;
+      const child = await this.child(rel, seen);
+      if (!child) continue;
+      const childPrefix = `${prefix}${rel}/`;
+      const childRepo = `${repoRel}${rel}`;
+
+      if (to !== WORKTREE) {
+        if (!link.newSha) continue;
+        try {
+          const inner = await child.filesAt(link.oldSha ?? EMPTY, link.newSha, childPrefix, childRepo, new Set(seen));
+          if (inner.length > 0) {
+            files.delete(rel);
+            nested.push(...inner);
+          }
+        } catch {
+          // The commit may not be checked out here; the submodule pointer diff remains in the list.
+        }
+        continue;
+      }
+
+      // A submodule in the working tree has two parts: commits not yet recorded by the parent, and edits
+      // on top of the submodule's HEAD. Keep them separate so the Changes pane can group them.
+      const head = await gitOk(child.root, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']);
+      const committed: ChangedFile[] = [];
+      const uncommitted: ChangedFile[] = [];
+      let resolved = true;
+      if (head) {
+        try {
+          committed.push(
+            ...(await child.filesAt(link.oldSha ?? EMPTY, head, childPrefix, childRepo, new Set(seen), 'committed')),
+          );
+        } catch {
+          resolved = false;
+        }
+      }
+      if (resolved) {
+        try {
+          uncommitted.push(
+            ...(await child.filesAt(head ?? EMPTY, WORKTREE, childPrefix, childRepo, new Set(seen), 'uncommitted')),
+          );
+        } catch {
+          resolved = false;
+        }
+      }
+      if (resolved && committed.length + uncommitted.length > 0) {
+        files.delete(rel);
+        nested.push(...committed, ...uncommitted);
+      }
+    }
+
+    const own = [...files.values()].map((f) => ({
+      ...f,
+      path: prefix + f.path,
+      ...(f.oldPath && { oldPath: prefix + f.oldPath }),
+      ...(repoRel && { repo: repoRel, fromRev: from, toRev: to }),
+      ...(phase && { phase }),
+    }));
+    return [...own, ...nested].toSorted((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  }
+
+  /** Opens the repository rooted exactly at `rel`, when it is a real directory below this repository. */
+  private async child(rel: string, seen: Set<string>): Promise<Repo | null> {
+    try {
+      const outer = await realpath(this.root);
+      const dir = await realpath(path.join(this.root, rel));
+      if (!dir.startsWith(outer + path.sep)) return null;
+      const repo = await Repo.open(dir);
+      if ((await realpath(repo.root)) !== dir || seen.has(dir)) return null;
+      seen.add(dir);
+      return repo;
+    } catch {
+      return null;
+    }
   }
 
   /** Every file path at `rev`; for the working tree, tracked plus untracked but not ignored files. */
