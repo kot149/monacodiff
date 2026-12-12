@@ -22,7 +22,7 @@ monacodiff <left> <right> [--port <n>] [--no-open]
 
 Run it inside a repository; it starts a local server on 127.0.0.1 and opens the browser. Stop it with Ctrl-C.
 
-With a GitHub pull request URL, it shows the commits and changes of that PR (`base...head`, like "Files changed"). This needs an authenticated `gh`. The PR is fetched into `refs/monacodiff/pr/<n>/*` of the first of these: `dir` (default: `.`) when it is a clone of the PR's repository, a local clone remembered in the settings, or a blob-less bare clone under `~/.cache/monacodiff`. Running monacodiff in a clone, in either mode, remembers it for its remotes. The refresh button (`r`) fetches the PR again.
+With a GitHub pull request URL, it shows the commits and changes of that PR (`base...head`, like "Files changed"). This needs an authenticated `gh`. The PR is fetched into `refs/monacodiff/pr/<repository hash>/<n>/*` of the first of these: `dir` (default: `.`) when it is a clone of the PR's repository, a local clone remembered in the settings, or a blob-less bare clone under `~/.cache/monacodiff`. Running monacodiff in a clone, in either mode, remembers it for its remotes. The refresh button (`r`) fetches the PR again.
 
 With two files or two directories, it shows the differences from `left` to `right` like `git diff --no-index`, without the commits pane. They need not be in a repository; `.git` directories are skipped.
 

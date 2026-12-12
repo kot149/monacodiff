@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import os from 'node:os';
@@ -145,7 +146,7 @@ export async function openPr(ref: PrRef, dir: string, runner: Runner = run): Pro
   }
 
   const { repo, remote } = found;
-  const prefix = `refs/monacodiff/pr/${ref.number}`;
+  const prefix = `refs/monacodiff/pr/${createHash('sha256').update(prKey(ref)).digest('hex')}/${ref.number}`;
   const pr: PrSession = {
     info: {
       number: ref.number,
@@ -185,6 +186,7 @@ export async function openPr(ref: PrRef, dir: string, runner: Runner = run): Pro
           'fetch',
           '--quiet',
           '--no-tags',
+          '--refmap=',
           remote,
           `+refs/heads/${view.baseRefName}:${pr.baseRef}`,
           `+refs/pull/${ref.number}/head:${pr.headRef}`,

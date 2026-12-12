@@ -77,11 +77,14 @@ describe('openPr', () => {
         return run('git', ['clone', '--quiet', '--bare', upstream.dir, args[3]]);
       }
       if (cmd === 'git' && args[0] === 'fetch') {
-        return run(
-          'git',
-          args.map((a, i) => (i === 3 ? upstream.dir : a)),
-          cwd,
-        );
+        const remote = args.find((arg) => !arg.startsWith('-') && arg !== 'fetch')!;
+        const originalUrl = await run('git', ['remote', 'get-url', remote], cwd);
+        await run('git', ['remote', 'set-url', remote, upstream.dir], cwd);
+        try {
+          return await run('git', args, cwd);
+        } finally {
+          await run('git', ['remote', 'set-url', remote, originalUrl.trim()], cwd);
+        }
       }
       return run(cmd, args, cwd);
     };
@@ -124,9 +127,10 @@ describe('openPr', () => {
       'fetch',
       '--quiet',
       '--no-tags',
+      '--refmap=',
       'origin',
-      '+refs/heads/main:refs/monacodiff/pr/7/base',
-      '+refs/pull/7/head:refs/monacodiff/pr/7/head',
+      `+refs/heads/main:${pr.baseRef}`,
+      `+refs/pull/7/head:${pr.headRef}`,
     ]);
     expect(clone.git('rev-parse', pr.baseRef)).toBe(m1);
     expect(clone.git('rev-parse', pr.headRef)).toBe(f2);
@@ -137,6 +141,41 @@ describe('openPr', () => {
     expect(state.commits.map((c) => c.sha)).toEqual([f2, f1]);
 
     expect((await loadSettings()).clones).toEqual({ 'github.com/octo/app': repo.root });
+  });
+
+  test('keeps same-numbered PR refs separate for different repositories', async () => {
+    const clone = await localClone();
+    clone.git('remote', 'add', 'upstream', 'git@github.com:other/app.git');
+    const first = await openPr(ref, clone.dir, fakeRunner(openView).runner);
+
+    upstream.git('checkout', '--quiet', 'feature');
+    const nextHead = upstream.commit('next head');
+    upstream.git('update-ref', 'refs/pull/7/head', nextHead);
+    const otherRef = { ...ref, owner: 'other' };
+    const otherView = { ...openView, title: 'Other PR', url: 'https://github.com/other/app/pull/7' };
+    const second = await openPr(otherRef, clone.dir, fakeRunner(otherView).runner);
+
+    expect(first.pr.baseRef).not.toBe(second.pr.baseRef);
+    expect(first.pr.headRef).not.toBe(second.pr.headRef);
+    expect(first.pr.info.title).toBe('Add feature');
+    expect(second.pr.info.title).toBe('Other PR');
+    expect(await first.repo.state({ pr: first.pr, maxCommits: 10 })).toMatchObject({ head: f2, mergeBase: m1 });
+    expect(await second.repo.state({ pr: second.pr, maxCommits: 10 })).toMatchObject({ head: nextHead, mergeBase: m1 });
+  });
+
+  test('does not update remote-tracking branches when fetching or refreshing a PR', async () => {
+    const clone = await localClone();
+    clone.git('fetch', '--quiet', upstream.dir, 'refs/pull/7/head');
+    clone.git('update-ref', 'refs/remotes/origin/main', f1);
+    const { pr } = await openPr(ref, clone.dir, fakeRunner(openView).runner);
+
+    expect(clone.git('rev-parse', 'refs/remotes/origin/main')).toBe(f1);
+    expect(clone.git('rev-parse', pr.baseRef)).toBe(m1);
+    expect(clone.git('rev-parse', pr.headRef)).toBe(f2);
+    await pr.fetch();
+    expect(clone.git('rev-parse', 'refs/remotes/origin/main')).toBe(f1);
+    expect(clone.git('rev-parse', pr.baseRef)).toBe(m1);
+    expect(clone.git('rev-parse', pr.headRef)).toBe(f2);
   });
 
   test('names the head branch of a cross-repository PR with the fork owner', async () => {
