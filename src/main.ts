@@ -19,6 +19,7 @@ import { Explorer } from './explorer.ts';
 import { Section } from './section.ts';
 import { h, loadingRow, type Child } from './dom.ts';
 import { FileTree } from './fileTree.ts';
+import { RefreshOrder } from './refresh-order.ts';
 import { diffTarget, rowIds, type DiffTarget, type Selection } from './selection.ts';
 import { TreeCache } from './tree-cache.ts';
 import { Viewer, type ViewOptions } from './viewer.ts';
@@ -123,7 +124,7 @@ const toolbar = h(
     {
       class: 'icon-button',
       title: 'Refresh (r); also fetches a pull request again',
-      onclick: () => void refresh(false, true),
+      onclick: () => void refreshOrder.request(true),
     },
     h('span', { class: 'codicon codicon-refresh' }),
   ),
@@ -455,13 +456,16 @@ async function loadFiles(keepView: boolean) {
   }
 }
 
+const initialHash = readHash();
+let initialized = false;
+
 /** With `fetchPr`, a pull request is fetched from the remote again; refreshes on window focus stay local. */
-async function refresh(initial = false, fetchPr = false) {
+async function refresh(fetchPr: boolean) {
   try {
     state = await commitsPane.track(api.state(fetchPr));
     errorBox.hidden = true;
   } catch (err) {
-    if (initial) viewer.setLoading(false);
+    if (!initialized) viewer.setLoading(false);
     showError(err);
     return;
   }
@@ -486,9 +490,11 @@ async function refresh(initial = false, fetchPr = false) {
     document.title = `${state.name} · monacodiff`;
   }
 
+  const initial = !initialized;
   if (initial) {
-    const fromHash = readHash();
-    selection = validSelection(state, fromHash.sel) ? fromHash.sel : defaultSelection(state);
+    initialized = true;
+    selection = validSelection(state, initialHash.sel) ? initialHash.sel : defaultSelection(state);
+    const fromHash = initialHash;
     const fromFile = fromHash.file ? parseChangedFileKey(fromHash.file) : null;
     currentKey = fromHash.file;
     currentFile = fromFile
@@ -509,6 +515,8 @@ async function refresh(initial = false, fetchPr = false) {
   await loadFiles(!initial);
 }
 
+const refreshOrder = new RefreshOrder(refresh, showError);
+
 // ---------- keyboard & lifecycle ----------
 
 document.addEventListener('keydown', (e) => {
@@ -524,13 +532,13 @@ document.addEventListener('keydown', (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === 'n') fileTree.step(1);
   else if (e.key === 'p') fileTree.step(-1);
-  else if (e.key === 'r') void refresh(false, true);
+  else if (e.key === 'r') void refreshOrder.request(true);
   else if (e.key === '/') filterInput.focus();
   else if (e.key === 'F7') viewer.goToDiff(e.shiftKey ? 'previous' : 'next');
   else return;
   e.preventDefault();
 });
 
-window.addEventListener('focus', () => void refresh());
+window.addEventListener('focus', () => void refreshOrder.request());
 
-void refresh(true);
+void refreshOrder.request();
