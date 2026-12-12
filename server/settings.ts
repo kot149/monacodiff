@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_VIEW_SETTINGS, THEMES, type ViewSettings } from '../shared/types.ts';
@@ -27,16 +27,34 @@ export async function loadSettings(): Promise<Settings> {
   };
 }
 
-/** Re-reads the file before writing, so several running instances do not drop each other's changes. */
+/** Serialize the entire read-modify-write across requests and running instances. */
 export async function updateSettings(mutate: (s: Settings) => void): Promise<Settings> {
-  const settings = await loadSettings();
-  mutate(settings);
   const file = settingsPath();
   await mkdir(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  await writeFile(tmp, JSON.stringify(settings, null, 2) + '\n');
-  await rename(tmp, file);
-  return settings;
+  const lock = `${file}.lock`;
+  const deadline = performance.now() + 1000;
+  for (;;) {
+    try {
+      await mkdir(lock);
+      break;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+      if (performance.now() >= deadline) {
+        throw new Error(`Settings locked at ${lock}. Stop all monacodiff instances before checking for a stale lock.`);
+      }
+      await Bun.sleep(10);
+    }
+  }
+  try {
+    const settings = await loadSettings();
+    mutate(settings);
+    const tmp = path.join(lock, 'settings.json');
+    await writeFile(tmp, JSON.stringify(settings, null, 2) + '\n');
+    await rename(tmp, file);
+    return settings;
+  } finally {
+    await rm(lock, { recursive: true });
+  }
 }
 
 /** Keeps only known keys with the expected types. */

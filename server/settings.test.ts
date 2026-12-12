@@ -75,6 +75,92 @@ describe('loadSettings and updateSettings', () => {
     });
   });
 
+  test('does not change settings or remove a lock held by another instance', async () => {
+    await updateSettings((s) => {
+      s.view.theme = 'dark';
+    });
+    const lock = `${settingsPath()}.lock`;
+    const before = await readFile(settingsPath(), 'utf8');
+    await mkdir(lock);
+    let called = false;
+    try {
+      await expect(
+        updateSettings(() => {
+          called = true;
+        }),
+      ).rejects.toThrow(lock);
+      expect(called).toBe(false);
+      expect(await readFile(settingsPath(), 'utf8')).toBe(before);
+    } finally {
+      await rm(lock, { recursive: true });
+    }
+    await expect(
+      updateSettings(() => {
+        throw new Error('failed mutation');
+      }),
+    ).rejects.toThrow('failed mutation');
+    const saved = await updateSettings((s) => {
+      s.view.wordWrap = true;
+    });
+    expect(saved.view).toMatchObject({ theme: 'dark', wordWrap: true });
+  });
+
+  test('preserves simultaneous view and clone updates', async () => {
+    await Promise.all([
+      updateSettings((s) => {
+        s.view.theme = 'dark';
+      }),
+      updateSettings((s) => {
+        s.clones.a = '/a';
+      }),
+      updateSettings((s) => {
+        s.clones.b = '/b';
+      }),
+    ]);
+    expect(JSON.parse(await readFile(settingsPath(), 'utf8'))).toMatchObject({
+      view: { theme: 'dark' },
+      clones: { a: '/a', b: '/b' },
+    });
+  });
+
+  test('merges updates from concurrent processes', async () => {
+    const children = ['a', 'b'].map((key) =>
+      Bun.spawn(
+        [
+          process.execPath,
+          '-e',
+          `
+          import { readFileSync } from 'node:fs';
+          import { updateSettings } from './settings.ts';
+          console.log('ready');
+          readFileSync(0);
+          await updateSettings(s => { s.clones['${key}'] = '/${key}'; });
+          `,
+        ],
+        {
+          cwd: import.meta.dir,
+          env: { ...process.env, XDG_CONFIG_HOME: dir },
+          stdin: 'pipe',
+          stdout: 'pipe',
+          stderr: 'inherit',
+        },
+      ),
+    );
+    try {
+      await Promise.all(
+        children.map(async (child) => {
+          const { value } = await child.stdout.getReader().read();
+          expect(new TextDecoder().decode(value).trim()).toBe('ready');
+        }),
+      );
+    } finally {
+      for (const child of children) child.stdin.end();
+      await Promise.all(children.map((child) => child.exited));
+    }
+    expect(children.map((child) => child.exitCode)).toEqual([0, 0]);
+    expect(JSON.parse(await readFile(settingsPath(), 'utf8')).clones).toEqual({ a: '/a', b: '/b' });
+  });
+
   test('writes changes and keeps changes made by other instances', async () => {
     await updateSettings((s) => {
       s.view.theme = 'dark';
