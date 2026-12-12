@@ -13,7 +13,7 @@ const USAGE = `Usage: monacodiff [dir] [options]
 
 Show git diffs of the repository containing <dir> (default: .) in the browser.
 With a pull request URL, show the commits and changes of that pull request (needs \`gh\`).
-The PR is fetched into <dir> when it is a clone of the PR's repository, otherwise into a cache clone.
+PR fetch order: matching clone in <dir>, remembered matching clone, then a cache clone.
 With two files or two directories, show the differences from <left> to <right>, like \`git diff --no-index\`.
 
 Options:
