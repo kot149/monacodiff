@@ -531,6 +531,58 @@ describe('Repo.state', () => {
 });
 
 describe('Repo.detectBase', () => {
+  test('skips repeated history walks and invalidates the result when refs change', async () => {
+    const r = await newRepo();
+    const root = r.commit('root');
+    r.git('checkout', '-qb', 'parent');
+    const parent = r.commit('parent');
+    r.git('checkout', '-qb', 'child');
+    r.commit('child');
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        '-e',
+        `
+      import { Repo } from './git.ts';
+      const repo = await Repo.open(process.env.TEST_REPO);
+      for (const name of ['first', 'second']) {
+        process.env.GIT_TRACE2_EVENT = process.env.TEST_REPO + '/.git/' + name;
+        console.log(await repo.detectBase());
+      }
+    `,
+      ],
+      { cwd: import.meta.dir, env: { ...process.env, TEST_REPO: r.dir }, stdout: 'pipe', stderr: 'inherit' },
+    );
+    expect(await child.exited).toBe(0);
+    expect((await new Response(child.stdout).text()).trim().split('\n')).toEqual(['parent', 'parent']);
+    const walks = async (name: string) =>
+      (await Bun.file(path.join(r.dir, '.git', name)).text())
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line))
+        .filter((e) => e.event === 'start' && ['rev-list', 'merge-base'].includes(e.argv[1])).length;
+    expect(await walks('first')).toBeGreaterThan(0);
+    expect(await walks('second')).toBe(0);
+
+    const repo = await Repo.open(r.dir);
+    const check = async () => expect(await repo.detectBase()).toBe(await (await Repo.open(r.dir)).detectBase());
+    await check();
+    r.git('branch', '-f', 'parent', root);
+    await check();
+    r.git('branch', '-D', 'parent');
+    await check();
+    r.git('update-ref', 'refs/remotes/origin/main', parent);
+    await check();
+    r.git('branch', '-m', 'main-topic');
+    await check();
+    r.git('update-ref', 'refs/remotes/origin/main', root);
+    await check();
+    r.git('update-ref', '-d', 'refs/remotes/origin/main');
+    await check();
+    r.commit('next');
+    await check();
+  });
+
   test('picks the closest branch HEAD grew from', async () => {
     const r = await newRepo();
     r.commit('m1');

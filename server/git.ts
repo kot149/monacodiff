@@ -63,6 +63,7 @@ export class Repo {
   readonly bare: boolean;
   private emptyTree: string;
   private prBases = new Map<string, Promise<string | null>>();
+  private detectedBase?: { key: string; ref: string };
 
   private constructor(root: string, bare: boolean, emptyTree: string) {
     this.root = root;
@@ -88,45 +89,69 @@ export class Repo {
 
   /** The candidate ref with the fewest commits between it and HEAD, preferring ancestors of HEAD. */
   async detectBase(): Promise<string> {
-    const defaultBase =
-      (await gitOk(this.root, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'])) || 'origin/main';
-    const current = await gitOk(this.root, ['rev-parse', '--abbrev-ref', 'HEAD']);
-    const refs = await gitOk(this.root, [
-      'for-each-ref',
-      '--sort=-committerdate',
-      '--count=50',
-      '--format=%(refname:short)',
-      'refs/heads',
-      'refs/remotes/origin',
+    let cacheable = true;
+    const query = async (args: string[], allowMissing = false) => {
+      try {
+        return (await gitText(this.root, args)).trim();
+      } catch (err) {
+        const cause = err instanceof GitError ? err.cause : null;
+        if (!allowMissing || !(cause instanceof Error && 'code' in cause && cause.code === 1)) cacheable = false;
+        return null;
+      }
+    };
+    const [origin, current, info, replacements, refs] = await Promise.all([
+      query(['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD'], true),
+      query(['rev-parse', '--abbrev-ref', 'HEAD']),
+      query(['rev-parse', '--is-shallow-repository', '--git-path', 'info/grafts', '--verify', 'HEAD^{commit}']),
+      query([
+        'for-each-ref',
+        '--count=1',
+        '--format=%(objectname)',
+        process.env.GIT_REPLACE_REF_BASE || 'refs/replace',
+      ]),
+      query([
+        'for-each-ref',
+        '--sort=-committerdate',
+        '--count=50',
+        '--format=%(refname:short)%09%(objectname)',
+        'refs/heads',
+        'refs/remotes/origin',
+      ]),
     ]);
-    const candidates = [defaultBase, ...(refs ? refs.split('\n') : [])];
+    const defaultBase = origin || 'origin/main';
+    const [shallow, grafts, head] = info?.split('\n') ?? [];
+    if (!head) return defaultBase;
+    const defaultOid = await query(['rev-parse', '--verify', '--quiet', `${defaultBase}^{commit}`], true);
+    // Shallow boundaries, grafts and replacement objects can change ancestry without moving branch tips.
+    if (shallow !== 'false' || replacements || (await Bun.file(path.resolve(this.root, grafts)).exists()))
+      cacheable = false;
+    const key = [head, current, defaultBase, defaultOid, refs].join('\n');
+    if (cacheable && this.detectedBase?.key === key) return this.detectedBase.ref;
+    const candidates = new Map<string, string>();
+    if (defaultOid) candidates.set(defaultBase, defaultOid);
+    for (const line of refs ? refs.split('\n') : []) {
+      const [ref, oid] = line.split('\t');
+      if (!candidates.has(ref)) candidates.set(ref, oid);
+    }
 
     let best: { ref: string; rank: number; ahead: number } | null = null;
-    for (const ref of candidates) {
+    for (const [ref, oid] of candidates) {
       if (!ref || ref === current || ref === `origin/${current}` || ref === 'origin/HEAD') continue;
-      if (!(await gitOk(this.root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]))) continue;
-      const ahead = Number((await gitOk(this.root, ['rev-list', '--count', `${ref}..HEAD`])) ?? 0);
+      const ahead = Number(await query(['rev-list', '--count', `${oid}..${head}`]));
       if (!(ahead > 0)) continue;
-      const ancestor = (await gitOk(this.root, ['merge-base', '--is-ancestor', ref, 'HEAD'])) !== null;
-      const rank = ancestor && (await this.onFirstParentChain(ref)) ? 0 : 1;
+      const ancestor = await query(['merge-base', '--is-ancestor', oid, head], true);
+      let rank = 1;
+      if (ancestor !== null) {
+        // A branch merged through a second parent is an ancestor, but not a first-parent base.
+        const n = await query(['rev-list', '--first-parent', '--count', `${oid}..${head}`]);
+        if (n !== null && (await query(['rev-parse', '--verify', '--quiet', `${head}~${n}^{commit}`])) === oid)
+          rank = 0;
+      }
       if (!best || rank < best.rank || (rank === best.rank && ahead < best.ahead)) best = { ref, rank, ahead };
     }
-    if (!best || best.ref === 'origin') return defaultBase;
-    return best.ref;
-  }
-
-  /**
-   * Whether `ref` is one of HEAD's first-parent ancestors, i.e. HEAD grew from it.
-   * A branch merged into HEAD's history through a second parent is an ancestor too, but not a base.
-   */
-  private async onFirstParentChain(ref: string): Promise<boolean> {
-    const n = await gitOk(this.root, ['rev-list', '--first-parent', '--count', `${ref}..HEAD`]);
-    if (n === null) return false;
-    const [at, tip] = await Promise.all([
-      gitOk(this.root, ['rev-parse', '--verify', '--quiet', `HEAD~${n}^{commit}`]),
-      gitOk(this.root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]),
-    ]);
-    return at !== null && at === tip;
+    const ref = !best || best.ref === 'origin' ? defaultBase : best.ref;
+    this.detectedBase = cacheable ? { key, ref } : undefined;
+    return ref;
   }
 
   /** Base branch of the open pull request for `branch`, looked up once per branch with `gh`; null without one. */
