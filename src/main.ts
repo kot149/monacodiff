@@ -14,11 +14,13 @@ import {
 import { api } from './api.ts';
 import { branchItems, CommitTree } from './commitTree.ts';
 import { compareItems, pathItems, showCopyMenu } from './contextMenu.ts';
+import { DiffRequest } from './diff-request.ts';
 import { Explorer } from './explorer.ts';
 import { Section } from './section.ts';
 import { h, loadingRow, type Child } from './dom.ts';
 import { FileTree } from './fileTree.ts';
 import { diffTarget, rowIds, type DiffTarget, type Selection } from './selection.ts';
+import { TreeCache } from './tree-cache.ts';
 import { Viewer, type ViewOptions } from './viewer.ts';
 
 const options: ViewSettings = await api.settings().catch(() => ({ ...DEFAULT_VIEW_SETTINGS }));
@@ -33,8 +35,8 @@ let target: DiffTarget | null = null;
 let files: ChangedFile[] = [];
 let currentKey: string | null = null;
 let currentFile: ChangedFile | null = null;
-let treeRev: string | null = null;
-let loadSeq = 0;
+const treeCache = new TreeCache();
+const diffRequest = new DiffRequest();
 
 const commitTree = new CommitTree((sel) => {
   selection = sel;
@@ -154,7 +156,7 @@ function pane(key: PaneKey, name: string, titleExtras: Child[], body: Child[]): 
       updateLayout();
       if (key === 'explorer' && !collapsed) {
         explorer.scrollToCurrent();
-        void loadTree(false);
+        void loadTree(true);
       }
     },
   });
@@ -339,7 +341,7 @@ function validSelection(s: RepoState, sel: Selection | null): sel is Selection {
 }
 
 function openFile(file: ChangedFile, keepView = false) {
-  if (!target) return;
+  if (!target || !diffRequest.canOpen()) return;
   currentKey = changedFileKey(file);
   currentFile = file;
   fileTree.setCurrent(currentKey);
@@ -351,6 +353,7 @@ function openFile(file: ChangedFile, keepView = false) {
 
 /** Opens a path picked in the explorer: its diff when the selection changes it, otherwise its content. */
 function openPath(path: string) {
+  if (!diffRequest.canOpen()) return;
   openFile(
     files.find((f) => f.path === path) ?? { status: 'M', path, additions: null, deletions: null, unchanged: true },
   );
@@ -360,37 +363,66 @@ function openPath(path: string) {
 const onDisk = (rev: string) => rev === WORKTREE || rev === RIGHT;
 
 /** Loads the explorer's file list for the selection's end revision; commit trees never change, so only files on disk are reloaded. */
-async function loadTree(force: boolean) {
-  if (!target || explorerPane.isCollapsed()) return;
+async function loadTree(scroll: boolean) {
+  if (!target) return;
   const rev = target.to;
-  if (!force && treeRev === rev) return;
-  treeRev = rev;
-  try {
-    const paths = await explorerPane.track(api.tree(rev));
-    if (target?.to !== rev) return;
-    const label = rev === WORKTREE ? 'working tree' : rev === RIGHT ? 'right' : rev.slice(0, 7);
-    explorer.setPaths(paths, label, !force);
-  } catch (err) {
-    treeRev = null;
-    showError(err);
-  }
+  await treeCache.load(
+    rev,
+    explorerPane.isCollapsed(),
+    () => target?.to,
+    () => explorerPane.track(api.tree(rev)),
+    (paths) => {
+      const label = rev === WORKTREE ? 'working tree' : rev === RIGHT ? 'right' : rev.slice(0, 7);
+      explorer.setPaths(paths, label, scroll);
+    },
+    showError,
+  );
 }
 
 async function loadFiles(keepView: boolean) {
   if (!state) return;
-  const seq = ++loadSeq;
+  const seq = diffRequest.begin();
+  const previous = target;
   target = diffTarget(state, selection);
+  treeCache.select(target?.to ?? null);
+  const refreshDisk = keepView && !!target && onDisk(target.to);
+  keepView = keepView && !!target && previous?.from === target.from && previous.to === target.to;
+  if (refreshDisk) treeCache.invalidate();
+  viewer.invalidate();
+  if (!keepView) {
+    files = [];
+    fileTree.setFiles([], null);
+    explorer.setChanges([]);
+    fileSummary.textContent = '';
+    viewer.showPlaceholder('');
+    if (previous) currentFile = null;
+  }
   writeHash();
-  if (!target) return;
+  if (!target) {
+    selTitle.textContent = '';
+    selDetail.textContent = '';
+    currentKey = null;
+    currentFile = null;
+    writeHash();
+    return;
+  }
   selTitle.textContent = target.label;
   selDetail.textContent = target.detail;
   if (!keepView) viewer.setLoading(true);
   try {
     const result = await changesPane.track(api.files(target.from, target.to));
-    if (seq !== loadSeq) return;
+    if (!diffRequest.accept(seq)) return;
     files = result;
   } catch (err) {
-    if (seq === loadSeq) viewer.setLoading(false);
+    if (!diffRequest.isCurrent(seq)) return;
+    files = [];
+    currentKey = null;
+    currentFile = null;
+    fileTree.setFiles([], null);
+    explorer.setChanges([]);
+    fileSummary.textContent = '';
+    writeHash();
+    viewer.showPlaceholder('');
     showError(err);
     return;
   }
@@ -404,7 +436,7 @@ async function loadFiles(keepView: boolean) {
   );
 
   explorer.setChanges(files);
-  void loadTree(keepView && onDisk(target.to));
+  void loadTree(!refreshDisk);
 
   // A file opened from the explorer stays open when the selection does not change it.
   const keep =
@@ -415,6 +447,7 @@ async function loadFiles(keepView: boolean) {
   if (next) openFile(next, keepView && !!keep);
   else {
     currentKey = null;
+    currentFile = null;
     writeHash();
     viewer.showPlaceholder(
       target.worktree && target.commits.length === 0 && !state.dirty ? 'Working tree is clean' : 'No changes',

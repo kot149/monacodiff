@@ -1,6 +1,7 @@
 import type { Blob, ChangedFile } from '../shared/types.ts';
 import { api } from './api.ts';
 import { showCopyMenu, type CopyItem } from './contextMenu.ts';
+import { DiffRequest } from './diff-request.ts';
 import { h, nodes, spinner } from './dom.ts';
 import { monaco } from './monaco.ts';
 
@@ -60,7 +61,7 @@ export class Viewer {
   private placeholder: HTMLElement;
   private loading: HTMLElement;
   private editor: monaco.editor.IStandaloneDiffEditor;
-  private seq = 0;
+  private request = new DiffRequest();
   private modelSeq = 0;
   private shown: { key: string; original: string; modified: string } | null = null;
   private menuItems: (path: string) => CopyItem[];
@@ -101,6 +102,11 @@ export class Viewer {
     this.loading.hidden = !loading;
   }
 
+  invalidate() {
+    this.request.begin();
+    this.setLoading(false);
+  }
+
   private editorOptions(opts: ViewOptions): monaco.editor.IDiffEditorOptions {
     return {
       renderSideBySide: opts.sideBySide,
@@ -128,6 +134,7 @@ export class Viewer {
   }
 
   showPlaceholder(text: string) {
+    this.invalidate();
     this.shown = null;
     this.placeholder.textContent = text;
     this.placeholder.hidden = false;
@@ -195,12 +202,14 @@ export class Viewer {
    * nothing is redrawn when both sides are unchanged, so periodic refreshes do not disturb reading.
    */
   async open(file: ChangedFile, from: string, to: string, keepView = false): Promise<void> {
-    const seq = ++this.seq;
+    const seq = this.request.begin();
     if (!keepView) this.setLoading(true);
     try {
       await this.load(seq, file, from, to, keepView);
+    } catch (err) {
+      if (this.request.isCurrent(seq)) throw err;
     } finally {
-      if (seq === this.seq) this.setLoading(false);
+      if (this.request.isCurrent(seq)) this.setLoading(false);
     }
   }
 
@@ -219,7 +228,7 @@ export class Viewer {
             : api.blob(fromRev, file.oldPath ?? file.path, repo),
           file.status === 'D' ? Promise.resolve<Blob>({ kind: 'missing' }) : api.blob(toRev, file.path, repo),
         ]);
-    if (seq !== this.seq) return;
+    if (!this.request.isCurrent(seq)) return;
 
     const original = blobText(orig);
     const modified = blobText(mod);
