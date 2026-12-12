@@ -13,14 +13,17 @@ import {
 import { GitError, readFileBlob } from './git.ts';
 
 /** Runs `git diff --no-index`, which exits with 1 when the inputs differ. */
-function diffNoIndex(cwd: string, args: string[]): Promise<string> {
+function diffNoIndex(cwd: string, args: string[], exclusions: string[] = []): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(
       'git',
-      ['diff', '--no-index', '-z', '--no-color', '--no-ext-diff', ...args],
+      ['diff', '--no-index', '-z', '--no-color', '--no-ext-diff', ...args, ...exclusions],
       { cwd, encoding: 'buffer', maxBuffer: 256 * 1024 * 1024 },
       (err, stdout, stderr) => {
-        if (err && err.code !== 1)
+        if (err && err.code === 129 && exclusions.length > 0) {
+          // Older Git versions reject pathspecs in no-index comparisons.
+          resolve(diffNoIndex(cwd, args));
+        } else if (err && err.code !== 1)
           reject(new GitError(`git diff --no-index: ${stderr.toString().trim() || err.message}`));
         else resolve(stdout.toString('utf8'));
       },
@@ -107,9 +110,10 @@ export class PathCompare {
     const { kind, left, right } = this.info;
     const cwd = path.dirname(left);
     const rename = kind === 'dir' ? ['-M'] : [];
+    const exclusions = kind === 'dir' ? [':(exclude,glob)**/.git', ':(exclude,glob)**/.git/**'] : [];
     const [nameStatus, numstat] = await Promise.all([
-      diffNoIndex(cwd, [...rename, '--name-status', '--', left, right]),
-      diffNoIndex(cwd, [...rename, '--numstat', '--', left, right]),
+      diffNoIndex(cwd, [...rename, '--name-status', '--', left, right], exclusions),
+      diffNoIndex(cwd, [...rename, '--numstat', '--', left, right], exclusions),
     ]);
 
     if (kind === 'file') {

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { LEFT, RIGHT } from '../shared/types.ts';
@@ -63,6 +63,105 @@ describe('directory comparison', () => {
       { status: 'R', path: 'sub/new-name.txt', oldPath: 'old-name.txt', additions: 0, deletions: 0 },
       { status: 'A', path: 'sub/new.txt', additions: 1, deletions: 0 },
     ]);
+  });
+
+  test('excludes .git before matching renames at every depth and in both directions', async () => {
+    for (const prefix of ['', 'nested/']) {
+      const fixture = prefix ? 'nested-collision' : 'root-collision';
+      for (const side of ['left', 'clean-left']) await write(`${fixture}/${side}/${prefix}old.txt`, 'same\ntext\n');
+      for (const side of ['right', 'clean-right']) await write(`${fixture}/${side}/${prefix}new.txt`, 'same\ntext\n');
+      await write(`${fixture}/left/${prefix}.git/new.txt`, 'same\ntext\n');
+      await write(`${fixture}/right/${prefix}.git/old.txt`, 'same\ntext\n');
+
+      const actual = await PathCompare.open(path.join(dir, fixture, 'left'), path.join(dir, fixture, 'right'));
+      const clean = await PathCompare.open(
+        path.join(dir, fixture, 'clean-left'),
+        path.join(dir, fixture, 'clean-right'),
+      );
+      const files = await actual.files(LEFT, RIGHT);
+      expect(files).toEqual([
+        { status: 'R', path: `${prefix}new.txt`, oldPath: `${prefix}old.txt`, additions: 0, deletions: 0 },
+      ]);
+      expect(files).toEqual(await clean.files(LEFT, RIGHT));
+      expect(await actual.tree(LEFT)).toEqual([`${prefix}old.txt`]);
+      expect(await actual.tree(RIGHT)).toEqual([`${prefix}new.txt`]);
+
+      const reverse = await PathCompare.open(path.join(dir, fixture, 'right'), path.join(dir, fixture, 'left'));
+      const cleanReverse = await PathCompare.open(
+        path.join(dir, fixture, 'clean-right'),
+        path.join(dir, fixture, 'clean-left'),
+      );
+      const reversed = await reverse.files(LEFT, RIGHT);
+      expect(reversed).toEqual([
+        { status: 'R', path: `${prefix}old.txt`, oldPath: `${prefix}new.txt`, additions: 0, deletions: 0 },
+      ]);
+      expect(reversed).toEqual(await cleanReverse.files(LEFT, RIGHT));
+    }
+  });
+
+  test('preserves additions, deletions, binaries and symlinks when .git content matches', async () => {
+    await write('excluded/left/.git/new.txt', 'new\nfile\n');
+    await write('excluded/right/new.txt', 'new\nfile\n');
+    await write('excluded/right/nested/.git/gone.txt', 'gone\naway\n');
+    await write('excluded/left/nested/gone.txt', 'gone\naway\n');
+    await write('excluded/left/data.bin', new Uint8Array([0, 1]));
+    await write('excluded/right/data.bin', new Uint8Array([0, 2]));
+    await symlink('new.txt', path.join(dir, 'excluded/right/link'));
+    const c = await PathCompare.open(path.join(dir, 'excluded/left'), path.join(dir, 'excluded/right'));
+    expect(await c.files(LEFT, RIGHT)).toEqual([
+      { status: 'M', path: 'data.bin', additions: null, deletions: null },
+      { status: 'A', path: 'link', additions: 1, deletions: 0 },
+      { status: 'D', path: 'nested/gone.txt', additions: 0, deletions: 2 },
+      { status: 'A', path: 'new.txt', additions: 2, deletions: 0 },
+    ]);
+    expect(await c.tree(LEFT)).toEqual(['data.bin', 'nested/gone.txt']);
+    expect(await c.tree(RIGHT)).toEqual(['data.bin', 'link', 'new.txt']);
+  });
+
+  test('excludes a .git file from rename candidates', async () => {
+    await write('git-file/left/.git', 'same\ntext\n');
+    await write('git-file/left/old.txt', 'same\ntext\n');
+    await write('git-file/right/new.txt', 'same\ntext\n');
+    const c = await PathCompare.open(path.join(dir, 'git-file/left'), path.join(dir, 'git-file/right'));
+    expect(await c.files(LEFT, RIGHT)).toEqual([
+      { status: 'R', path: 'new.txt', oldPath: 'old.txt', additions: 0, deletions: 0 },
+    ]);
+  });
+
+  test('falls back to the original comparison when Git rejects pathspecs', async () => {
+    const realGit = Bun.which('git');
+    if (!realGit) throw new Error('git not found');
+    const bin = path.join(dir, 'old-git-bin');
+    await mkdir(bin);
+    const wrapper = path.join(bin, 'git');
+    await writeFile(
+      wrapper,
+      `#!/bin/sh
+for arg do
+  case "$arg" in
+    ':(exclude,glob)'*) echo 'usage: git diff --no-index' >&2; exit 129 ;;
+  esac
+done
+exec ${JSON.stringify(realGit)} "$@"
+`,
+    );
+    await chmod(wrapper, 0o755);
+    const originalPath = process.env.PATH;
+    process.env.PATH = `${bin}${path.delimiter}${originalPath ?? ''}`;
+    try {
+      const c = await PathCompare.open(left, right);
+      expect(await c.files(LEFT, RIGHT)).toEqual([
+        { status: 'M', path: 'changed.txt', additions: 2, deletions: 1 },
+        { status: 'M', path: 'data.bin', additions: null, deletions: null },
+        { status: 'A', path: 'escape', additions: 1, deletions: 0 },
+        { status: 'D', path: 'sub/gone.txt', additions: 0, deletions: 1 },
+        { status: 'R', path: 'sub/new-name.txt', oldPath: 'old-name.txt', additions: 0, deletions: 0 },
+        { status: 'A', path: 'sub/new.txt', additions: 1, deletions: 0 },
+      ]);
+    } finally {
+      if (originalPath === undefined) delete process.env.PATH;
+      else process.env.PATH = originalPath;
+    }
   });
 
   test('only diffs from left to right', async () => {
