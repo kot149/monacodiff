@@ -99,10 +99,10 @@ describe('loadSettings and updateSettings', () => {
         throw new Error('failed mutation');
       }),
     ).rejects.toThrow('failed mutation');
-    const saved = await updateSettings((s) => {
+    const updated = await updateSettings((s) => {
       s.view.wordWrap = true;
     });
-    expect(saved.view).toMatchObject({ theme: 'dark', wordWrap: true });
+    expect(updated.view).toMatchObject({ theme: 'dark', wordWrap: true });
   });
 
   test('preserves simultaneous view and clone updates', async () => {

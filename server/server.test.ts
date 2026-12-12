@@ -202,7 +202,7 @@ describe('API for nested repositories', () => {
     let server: Server | undefined;
     try {
       await root.write('root.txt', 'root\n');
-      const head = root.commit('root');
+      const rootHead = root.commit('root');
       await root.write('child/child.txt', 'child\n');
       const child = path.join(root.dir, 'child');
       root.git('-C', child, 'init', '--quiet');
@@ -216,7 +216,7 @@ describe('API for nested repositories', () => {
       const grandHead = root.git('-C', grand, 'rev-parse', 'HEAD');
       await root.write('child/grand/n.txt', 'new\n');
       server = await listen(createAppServer({ source: await Repo.open(root.dir), staticDir: null, maxCommits: 10 }));
-      const response = await send(server, `/api/files?from=${head}&to=${WORKTREE}`);
+      const response = await send(server, `/api/files?from=${rootHead}&to=${WORKTREE}`);
       expect(response.status).toBe(200);
       const [file] = JSON.parse(response.body);
       expect(file).toMatchObject({

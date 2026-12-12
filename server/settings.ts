@@ -40,7 +40,9 @@ export async function updateSettings(mutate: (s: Settings) => void): Promise<Set
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
       if (performance.now() >= deadline) {
-        throw new Error(`Settings locked at ${lock}. Stop all monacodiff instances before checking for a stale lock.`);
+        throw new Error(`Settings locked at ${lock}. Stop all monacodiff instances before checking for a stale lock.`, {
+          cause: err,
+        });
       }
       await Bun.sleep(10);
     }
