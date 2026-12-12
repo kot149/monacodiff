@@ -197,6 +197,49 @@ describe('API for nested repositories', () => {
     expect(JSON.parse(newBlob.body)).toEqual({ kind: 'text', text: 'new\n' });
   });
 
+  test('serves both sides of a repository nested two levels deep', async () => {
+    const root = await TestRepo.create();
+    let server: Server | undefined;
+    try {
+      await root.write('root.txt', 'root\n');
+      const head = root.commit('root');
+      await root.write('child/child.txt', 'child\n');
+      const child = path.join(root.dir, 'child');
+      root.git('-C', child, 'init', '--quiet');
+      root.git('-C', child, 'add', '-A');
+      root.git('-C', child, 'commit', '-qm', 'child');
+      await root.write('child/grand/n.txt', 'old\n');
+      const grand = path.join(child, 'grand');
+      root.git('-C', grand, 'init', '--quiet');
+      root.git('-C', grand, 'add', '-A');
+      root.git('-C', grand, 'commit', '-qm', 'grand');
+      const grandHead = root.git('-C', grand, 'rev-parse', 'HEAD');
+      await root.write('child/grand/n.txt', 'new\n');
+      server = await listen(createAppServer({ source: await Repo.open(root.dir), staticDir: null, maxCommits: 10 }));
+      const response = await send(server, `/api/files?from=${head}&to=${WORKTREE}`);
+      expect(response.status).toBe(200);
+      const [file] = JSON.parse(response.body);
+      expect(file).toMatchObject({
+        path: 'child/grand/n.txt',
+        repo: 'child/grand',
+        fromRev: grandHead,
+        toRev: WORKTREE,
+      });
+      for (const [rev, text] of [
+        [file.fromRev, 'old\n'],
+        [file.toRev, 'new\n'],
+      ]) {
+        const params = new URLSearchParams({ rev, path: file.path, repo: file.repo });
+        const blob = await send(server, `/api/blob?${params}`);
+        expect(blob.status).toBe(200);
+        expect(JSON.parse(blob.body)).toEqual({ kind: 'text', text });
+      }
+    } finally {
+      server?.close();
+      await root.remove();
+    }
+  });
+
   test('rejects repository paths that are not a nested repository', async () => {
     for (const repoRel of ['..', 'nope', path.basename(outer.dir)]) {
       const res = await send(

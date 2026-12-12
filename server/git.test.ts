@@ -89,6 +89,126 @@ describe('Repo.files', () => {
     expect(await repo.files(EMPTY, c1)).toEqual([{ status: 'A', path: 'a.txt', additions: 1, deletions: 0 }]);
   });
 
+  test('compares recreated deletions without changing the index', async () => {
+    const r = await newRepo();
+    await r.write('a.txt', 'one\ntwo\n');
+    const head = r.commit('first');
+    const repo = await Repo.open(r.dir);
+    r.git('rm', '--', 'a.txt');
+    const index = r.git('diff', '--cached', '--name-status');
+    expect(await repo.files(head, WORKTREE)).toEqual([{ status: 'D', path: 'a.txt', additions: 0, deletions: 2 }]);
+    await r.write('a.txt', 'one\nchanged\nextra\n');
+    await r.write('untracked.txt', 'new\n');
+    const newObject = r.git('hash-object', 'a.txt');
+    expect(() => r.git('cat-file', '-e', newObject)).toThrow();
+    expect(await repo.files(head, WORKTREE)).toEqual([
+      { status: 'M', path: 'a.txt', additions: 2, deletions: 1 },
+      { status: 'A', path: 'untracked.txt', additions: 1, deletions: 0 },
+    ]);
+    expect(await repo.blob(head, 'a.txt')).toEqual({ kind: 'text', text: 'one\ntwo\n' });
+    expect(await repo.blob(WORKTREE, 'a.txt')).toEqual({ kind: 'text', text: 'one\nchanged\nextra\n' });
+    expect(r.git('diff', '--cached', '--name-status')).toBe(index);
+    expect(() => r.git('cat-file', '-e', newObject)).toThrow();
+    await r.write('a.txt', 'one\ntwo\n');
+    expect(await repo.files(head, WORKTREE)).toEqual([
+      { status: 'A', path: 'untracked.txt', additions: 1, deletions: 0 },
+    ]);
+    await r.write('a.txt', new Uint8Array([0, 1, 2]));
+    expect(await repo.files(head, WORKTREE)).toEqual([
+      { status: 'M', path: 'a.txt', additions: null, deletions: null },
+      { status: 'A', path: 'untracked.txt', additions: 1, deletions: 0 },
+    ]);
+    expect(r.git('diff', '--cached', '--name-status')).toBe(index);
+  });
+
+  test('reconciles recreated rename sources without affecting other renames', async () => {
+    const r = await newRepo();
+    await r.write('a.txt', LONG);
+    await r.write('other.txt', 'different content\n');
+    const head = r.commit('first');
+    r.git('mv', 'a.txt', 'b.txt');
+    r.git('mv', 'other.txt', 'moved.txt');
+    const index = r.git('diff', '--cached', '--name-status');
+    const repo = await Repo.open(r.dir);
+    expect(await repo.files(head, WORKTREE)).toEqual([
+      { status: 'R', path: 'b.txt', oldPath: 'a.txt', additions: 0, deletions: 0 },
+      { status: 'R', path: 'moved.txt', oldPath: 'other.txt', additions: 0, deletions: 0 },
+    ]);
+    await r.write('a.txt', LONG);
+    expect(await repo.files(head, WORKTREE)).toEqual([
+      { status: 'A', path: 'b.txt', additions: 20, deletions: 0 },
+      { status: 'R', path: 'moved.txt', oldPath: 'other.txt', additions: 0, deletions: 0 },
+    ]);
+    await r.write('a.txt', `${LONG}extra\n`);
+    expect(await repo.files(head, WORKTREE)).toEqual([
+      { status: 'M', path: 'a.txt', additions: 1, deletions: 0 },
+      { status: 'A', path: 'b.txt', additions: 20, deletions: 0 },
+      { status: 'R', path: 'moved.txt', oldPath: 'other.txt', additions: 0, deletions: 0 },
+    ]);
+    expect(await repo.blob(WORKTREE, 'a.txt')).toEqual({ kind: 'text', text: `${LONG}extra\n` });
+    expect(await repo.blob(WORKTREE, 'b.txt')).toEqual({ kind: 'text', text: LONG });
+    expect(r.git('diff', '--cached', '--name-status')).toBe(index);
+  });
+
+  test('identifies repositories nested two levels deep', async () => {
+    const r = await newRepo();
+    await r.write('root.txt', 'root\n');
+    const head = r.commit('root');
+    await r.write('child/child.txt', 'child\n');
+    const child = path.join(r.dir, 'child');
+    r.git('-C', child, 'init', '--quiet');
+    r.git('-C', child, 'add', '-A');
+    r.git('-C', child, 'commit', '-qm', 'child');
+    await r.write('child/grand/n.txt', 'old\n');
+    const grand = path.join(child, 'grand');
+    r.git('-C', grand, 'init', '--quiet');
+    r.git('-C', grand, 'add', '-A');
+    r.git('-C', grand, 'commit', '-qm', 'grand');
+    const grandHead = r.git('-C', grand, 'rev-parse', 'HEAD');
+    await r.write('child/grand/n.txt', 'new\n');
+    expect(await (await Repo.open(r.dir)).files(head, WORKTREE)).toEqual([
+      {
+        status: 'M',
+        path: 'child/grand/n.txt',
+        additions: 1,
+        deletions: 1,
+        repo: 'child/grand',
+        fromRev: grandHead,
+        toRev: WORKTREE,
+        phase: 'uncommitted',
+      },
+    ]);
+  });
+
+  test('identifies a submodule inside a nested repository', async () => {
+    const sub = await newRepo();
+    await sub.write('n.txt', 'old\n');
+    const subHead = sub.commit('grand');
+    const r = await newRepo();
+    await r.write('root.txt', 'root\n');
+    const head = r.commit('root');
+    await r.write('child/child.txt', 'child\n');
+    const child = path.join(r.dir, 'child');
+    r.git('-C', child, 'init', '--quiet');
+    r.git('-C', child, 'add', '-A');
+    r.git('-C', child, 'commit', '-qm', 'child');
+    r.git('-C', child, '-c', 'protocol.file.allow=always', 'submodule', 'add', sub.dir, 'grand');
+    r.git('-C', child, 'commit', '-qm', 'add grand');
+    await r.write('child/grand/n.txt', 'new\n');
+    expect(await (await Repo.open(r.dir)).files(head, WORKTREE)).toEqual([
+      {
+        status: 'M',
+        path: 'child/grand/n.txt',
+        additions: 1,
+        deletions: 1,
+        repo: 'child/grand',
+        fromRev: subHead,
+        toRev: WORKTREE,
+        phase: 'uncommitted',
+      },
+    ]);
+  });
+
   test('includes untracked files and nested repositories but skips ignored files', async () => {
     const r = await newRepo();
     await r.write('.gitignore', 'ignored.txt\n');
@@ -290,6 +410,28 @@ describe('Repo.blob', () => {
     expect(await repo.blob(c1, 'bin.dat')).toEqual({ kind: 'binary' });
     expect(await repo.blob(c1, 'nope.txt')).toEqual({ kind: 'missing' });
     expect(await repo.blob(EMPTY, 'a.txt')).toEqual({ kind: 'missing' });
+  });
+
+  test('reads gitlink pointers when their commits are absent', async () => {
+    const sub = await newRepo();
+    await sub.write('n.txt', 'one\n');
+    const one = sub.commit('one');
+    await sub.write('n.txt', 'two\n');
+    const two = sub.commit('two');
+    const r = await newRepo();
+    r.git('update-index', '--add', '--cacheinfo', '160000', one, 'deps/lib');
+    r.git('commit', '-qm', 'one');
+    const first = r.git('rev-parse', 'HEAD');
+    r.git('update-index', '--add', '--cacheinfo', '160000', two, 'deps/lib');
+    r.git('commit', '-qm', 'two');
+    const second = r.git('rev-parse', 'HEAD');
+    expect(() => r.git('cat-file', '-e', one)).toThrow();
+    expect(() => r.git('cat-file', '-e', two)).toThrow();
+    const repo = await Repo.open(r.dir);
+    expect(await repo.files(first, second)).toEqual([{ status: 'M', path: 'deps/lib', additions: 1, deletions: 1 }]);
+    expect(await repo.blob(first, 'deps/lib')).toEqual({ kind: 'text', text: `Subproject commit ${one}\n` });
+    expect(await repo.blob(second, 'deps/lib')).toEqual({ kind: 'text', text: `Subproject commit ${two}\n` });
+    expect(await repo.blob(first, 'deps/missing')).toEqual({ kind: 'missing' });
   });
 
   test('reports files over the size limit without reading them', async () => {

@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
-import { lstat, readFile, readlink, realpath } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, readlink, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
   EMPTY,
@@ -19,17 +20,17 @@ const MAX_BLOB_BYTES = 5 * 1024 * 1024;
 
 export class GitError extends Error {}
 
-function git(cwd: string, args: string[]): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    execFile('git', args, { cwd, encoding: 'buffer', maxBuffer: 256 * 1024 * 1024 }, (err, stdout, stderr) => {
-      if (err) reject(new GitError(`git ${args.join(' ')}: ${stderr.toString().trim() || err.message}`));
-      else resolve(stdout);
-    });
+function git(cwd: string, args: string[], env?: NodeJS.ProcessEnv): Promise<Buffer> {
+  const { promise, resolve, reject } = Promise.withResolvers<Buffer>();
+  execFile('git', args, { cwd, env, encoding: 'buffer', maxBuffer: 256 * 1024 * 1024 }, (err, stdout, stderr) => {
+    if (err) reject(new GitError(`git ${args.join(' ')}: ${stderr.toString().trim() || err.message}`, { cause: err }));
+    else resolve(stdout);
   });
+  return promise;
 }
 
-async function gitText(cwd: string, args: string[]): Promise<string> {
-  return (await git(cwd, args)).toString('utf8');
+async function gitText(cwd: string, args: string[], env?: NodeJS.ProcessEnv): Promise<string> {
+  return (await git(cwd, args, env)).toString('utf8');
 }
 
 async function gitOk(cwd: string, args: string[]): Promise<string | null> {
@@ -37,6 +38,22 @@ async function gitOk(cwd: string, args: string[]): Promise<string | null> {
     return (await gitText(cwd, args)).trim();
   } catch {
     return null;
+  }
+}
+
+function applyStats(files: Map<string, ChangedFile>, numstat: string) {
+  const records = numstat.split('\0');
+  for (let i = 0; i < records.length - 1;) {
+    const record = records[i++];
+    const first = record.indexOf('\t');
+    const second = record.indexOf('\t', first + 1);
+    const name = record.slice(second + 1);
+    // A rename stores both paths in the next two NUL-delimited fields.
+    const file = files.get(name || (i++, records[i++]));
+    if (file && record[0] !== '-') {
+      file.additions = Number(record.slice(0, first));
+      file.deletions = Number(record.slice(first + 1, second));
+    }
   }
 }
 
@@ -285,22 +302,25 @@ export class Repo {
       }
     }
 
-    const nm = numstat.split('\0');
-    for (let i = 0; i < nm.length - 1;) {
-      const [add, del, p] = nm[i++].split('\t');
-      const target = p === '' ? (i++, nm[i++]) : p;
-      const f = files.get(target);
-      if (f && add !== '-') {
-        f.additions = Number(add);
-        f.deletions = Number(del);
-      }
-    }
+    applyStats(files, numstat);
 
     const nested: ChangedFile[] = [];
 
     if (to === WORKTREE) {
-      const untracked = await gitText(this.root, ['ls-files', '--others', '--exclude-standard', '-z']);
-      for (const p of untracked.split('\0').filter(Boolean)) {
+      const untracked = new Set(
+        (await gitText(this.root, ['ls-files', '--others', '--exclude-standard', '-z'])).split('\0'),
+      );
+      untracked.delete('');
+      const recreated = new Set<string>();
+      for (const file of files.values()) {
+        if (file.status === 'D' && untracked.delete(file.path)) recreated.add(file.path);
+        if (file.status === 'R' && file.oldPath && untracked.delete(file.oldPath)) {
+          recreated.add(file.oldPath);
+          recreated.add(file.path);
+        }
+      }
+      if (recreated.size) await this.compareRecreated(from, recreated, files);
+      for (const p of untracked) {
         if (files.has(p)) continue;
         // A nested repository is listed as "dir/"; show its own changes under that directory.
         if (p.endsWith('/')) {
@@ -314,7 +334,7 @@ export class Repo {
                 head ?? EMPTY,
                 WORKTREE,
                 `${prefix}${rel}/`,
-                `${repoRel}${rel}`,
+                `${prefix}${rel}`,
                 new Set(seen),
                 phase ?? 'uncommitted',
               )),
@@ -333,7 +353,7 @@ export class Repo {
       const child = await this.child(rel, seen);
       if (!child) continue;
       const childPrefix = `${prefix}${rel}/`;
-      const childRepo = `${repoRel}${rel}`;
+      const childRepo = `${prefix}${rel}`;
 
       if (to !== WORKTREE) {
         if (!link.newSha) continue;
@@ -389,6 +409,50 @@ export class Repo {
     return [...own, ...nested].toSorted((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   }
 
+  /** Compare recreated paths against the original tree without staging anything in the user's repo. */
+  private async compareRecreated(from: string, recreated: Set<string>, files: Map<string, ChangedFile>) {
+    const dir = await mkdtemp(path.join(tmpdir(), 'monacodiff-index-'));
+    try {
+      const objects = path.join(dir, 'objects');
+      await mkdir(objects);
+      const originalObjects = path.resolve(
+        this.root,
+        (await gitText(this.root, ['rev-parse', '--git-path', 'objects'])).trim(),
+      );
+      const env = {
+        ...process.env,
+        GIT_INDEX_FILE: path.join(dir, 'index'),
+        GIT_OBJECT_DIRECTORY: objects,
+        GIT_ALTERNATE_OBJECT_DIRECTORIES: [
+          JSON.stringify(originalObjects),
+          process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES,
+        ]
+          .filter(Boolean)
+          .join(path.delimiter),
+      };
+      const paths = [...recreated];
+      await git(this.root, ['read-tree', this.treeish(from)], env);
+      await git(this.root, ['--literal-pathspecs', 'add', '-f', '--', ...paths], env);
+      const commonCached = ['--literal-pathspecs', 'diff', '--cached', '--no-renames', '-z'];
+      const [names, stats] = await Promise.all([
+        gitText(this.root, [...commonCached, '--name-status', this.treeish(from), '--', ...paths], env),
+        gitText(this.root, [...commonCached, '--numstat', this.treeish(from), '--', ...paths], env),
+      ]);
+      for (const key of recreated) files.delete(key);
+      const records = names.split('\0');
+      for (let i = 0; i + 1 < records.length; i += 2) {
+        const status = records[i] as FileStatus;
+        const p = records[i + 1];
+        if (status === 'A' || status === 'M' || status === 'T') {
+          files.set(p, { status, path: p, additions: null, deletions: null });
+        }
+      }
+      applyStats(files, stats);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+
   /** Opens the repository rooted exactly at `rel`, when it is a real directory below this repository. */
   private async child(rel: string, seen: Set<string>): Promise<Repo | null> {
     try {
@@ -430,7 +494,16 @@ export class Repo {
     if (rev === WORKTREE) return readFileBlob(this.root, rel);
     const spec = `${rev}:${rel}`;
     const size = await gitOk(this.root, ['cat-file', '-s', spec]);
-    if (size === null) return { kind: 'missing' };
+    if (size === null) {
+      const tree = await gitOk(this.root, ['--literal-pathspecs', 'ls-tree', '-z', '--full-tree', rev, '--', rel]);
+      for (const entry of tree?.split('\0') ?? []) {
+        const tab = entry.indexOf('\t');
+        if (tab < 0 || entry.slice(tab + 1) !== rel) continue;
+        const [mode, type, oid] = entry.slice(0, tab).split(' ');
+        if (mode === '160000' && type === 'commit') return { kind: 'text', text: `Subproject commit ${oid}\n` };
+      }
+      return { kind: 'missing' };
+    }
     if (Number(size) > MAX_BLOB_BYTES) return { kind: 'tooLarge', size: Number(size) };
     // Submodule entries are commits, not blobs; show the pinned commit like `git diff` does.
     const type = await gitOk(this.root, ['cat-file', '-t', spec]);
