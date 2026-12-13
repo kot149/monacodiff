@@ -118,12 +118,21 @@ export class FileTree {
   private filter = '';
   private current: string | null = null;
   private collapsed = new Set<string>();
+  private committedCollapsed: boolean;
+  private onCommittedToggle: (collapsed: boolean) => void;
   private visibleFiles: ChangedFile[] = [];
   private onOpen: (file: ChangedFile) => void;
   private menuItems: (path: string) => CopyItem[];
 
   /** `menuItems` lists the context menu entries for a file or folder path. */
-  constructor(onOpen: (file: ChangedFile) => void, menuItems: (path: string) => CopyItem[]) {
+  constructor(
+    onOpen: (file: ChangedFile) => void,
+    menuItems: (path: string) => CopyItem[],
+    committedCollapsed: boolean,
+    onCommittedToggle: (collapsed: boolean) => void,
+  ) {
+    this.committedCollapsed = committedCollapsed;
+    this.onCommittedToggle = onCommittedToggle;
     this.onOpen = onOpen;
     this.menuItems = menuItems;
     this.el = h('div', { class: 'tree', tabindex: 0, role: 'tree', 'aria-label': 'Changes' });
@@ -164,15 +173,22 @@ export class FileTree {
     if (next !== i) this.onOpen(list[next]);
   }
 
+  private setCommittedCollapsed(collapsed: boolean) {
+    if (this.committedCollapsed === collapsed) return;
+    this.committedCollapsed = collapsed;
+    this.onCommittedToggle(collapsed);
+  }
+
   setAllCollapsed(collapsed: boolean) {
     this.collapsed.clear();
+    if (this.files.some((file) => file.phase === 'committed')) this.setCommittedCollapsed(collapsed);
     if (collapsed) {
       for (const f of this.files) {
         const parts = f.path.split('/');
         for (let i = 1; i < parts.length; i++) this.collapsed.add(parts.slice(0, i).join('/'));
         if (!f.phase || !f.repo) continue;
         const key = groupKey(f.repo, f.phase);
-        this.collapsed.add(key);
+        if (f.phase !== 'committed') this.collapsed.add(key);
         const inner = f.path.startsWith(`${f.repo}/`) ? f.path.slice(f.repo.length + 1) : f.path;
         const innerParts = inner.split('/');
         for (let i = 1; i < innerParts.length; i++) {
@@ -229,7 +245,8 @@ export class FileTree {
         (a, b) => (a.phase === 'committed' ? 0 : 1) - (b.phase === 'committed' ? 0 : 1),
       );
       for (const group of groups) {
-        const collapsed = this.collapsed.has(group.path) && !this.filter;
+        const committed = group.phase === 'committed';
+        const collapsed = !this.filter && (committed ? this.committedCollapsed : this.collapsed.has(group.path));
         const detail = groupDetail(group);
         rows.push(
           h(
@@ -243,7 +260,8 @@ export class FileTree {
               onmousedown: (e: MouseEvent) => {
                 if (e.button !== 0) return;
                 e.preventDefault();
-                if (collapsed) this.collapsed.delete(group.path);
+                if (committed) this.setCommittedCollapsed(!collapsed);
+                else if (collapsed) this.collapsed.delete(group.path);
                 else this.collapsed.add(group.path);
                 this.render();
               },

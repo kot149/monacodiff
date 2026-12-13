@@ -18,6 +18,7 @@ export interface ViewSettings {
   explorerCollapsed: boolean;
   commitsCollapsed: boolean;
   changesCollapsed: boolean;
+  committedInSubmoduleCollapsed: boolean;
   /** Pane sizes in px; 0 keeps the CSS default. */
   sidebarWidth: number;
   explorerHeight: number;
@@ -33,6 +34,7 @@ export const DEFAULT_VIEW_SETTINGS: ViewSettings = {
   explorerCollapsed: false,
   commitsCollapsed: false,
   changesCollapsed: false,
+  committedInSubmoduleCollapsed: true,
   sidebarWidth: 0,
   explorerHeight: 0,
   commitsHeight: 0,

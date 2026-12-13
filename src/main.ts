@@ -44,7 +44,15 @@ const commitTree = new CommitTree((sel) => {
   void loadFiles(false);
 });
 const fileMenu = (path: string) => (state?.compare ? compareItems(state.compare, path) : pathItems(state?.root, path));
-const fileTree = new FileTree((file) => openFile(file), fileMenu);
+const fileTree = new FileTree(
+  (file) => openFile(file),
+  fileMenu,
+  options.committedInSubmoduleCollapsed,
+  (collapsed) => {
+    options.committedInSubmoduleCollapsed = collapsed;
+    saveSettings({ committedInSubmoduleCollapsed: collapsed });
+  },
+);
 const viewer = new Viewer(options, fileMenu);
 
 // ---------- layout ----------
