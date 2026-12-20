@@ -1,0 +1,4 @@
+interface:
+  display_name: monacodiff
+  short_description: Open the relevant diff based on the conversation
+  default_prompt: Use $monacodiff to show the changes we just discussed.
