@@ -12,7 +12,7 @@
     "dev": "vite",
     "dev:api": "bun --watch server/cli.ts --api-only --port 5199",
     "build": "tsc && vite build",
-    "start": "bun server/cli.ts",
+    "start": "bun --no-env-file server/cli.ts",
     "typecheck": "tsc",
     "lint": "oxlint --deny-warnings",
     "lint:fix": "oxlint --fix",

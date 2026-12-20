@@ -15,9 +15,9 @@ bun link              # puts `monacodiff` on PATH
 ## Usage
 
 ```sh
-monacodiff [dir] [--base <ref>] [--port <n>] [--max-commits <n>] [--no-open]
-monacodiff <pull request URL> [dir] [--port <n>] [--no-open]
-monacodiff <left> <right> [--port <n>] [--no-open]
+monacodiff [dir] [--base <ref>] [--port <n>] [--max-commits <n>] [--browser <cmd> | --no-open]
+monacodiff <pull request URL> [dir] [--port <n>] [--browser <cmd> | --no-open]
+monacodiff <left> <right> [--port <n>] [--browser <cmd> | --no-open]
 ```
 
 Run it inside a repository; it starts a local server on 127.0.0.1 and opens the browser. Stop it with Ctrl-C.
@@ -34,18 +34,24 @@ View settings (theme, toggles, pane sizes) and remembered clones are stored in `
 - Each pane collapses by clicking its title; the lowest open pane takes the remaining height.
 - Keys: `n` / `p` next/previous file, `F7` / `Shift+F7` next/previous change, `r` refresh, `/` filter. The view also refreshes when the window regains focus.
 
-### Open in Orca's built-in browser
+### Choose a browser
 
-In an [Orca](https://github.com/stablyai/orca) terminal, this opens the page in a new tab of Orca's built-in browser instead of the default browser:
+Use `--browser` to run a shell command instead of opening the default browser. monacodiff appends the local URL as the last argument. Use `--no-open` instead to start the server without opening a browser.
 
 ```sh
-monacodiff --no-open | while IFS= read -r l; do printf '%s\n' "$l"; case $l in *http://127.0.0.1:*) orca tab create --url "${l##* }" >/dev/null;; esac; done
+monacodiff --browser 'google-chrome --incognito'
 ```
 
-On Linux or WSL, this zsh variant uses `setsid` to keep the server running after it focuses the browser tab and closes the terminal tab. Closing the browser tab stops the server. It requires `setsid` (util-linux) and `jq`:
+Set `MONACODIFF_BROWSER` to choose a default command. `--browser` overrides it, and `--no-open` skips it.
 
-```zsh
-setsid -f zsh -fc 'l=$(mktemp) || exit 1; monacodiff --no-open >$l 2>&1 & p=$!; until u=$(grep -o "http://127\.0\.0\.1:[0-9]*/" $l); do kill -0 $p 2>/dev/null || { cat $l; rm -f $l; exit 1; }; sleep 0.1; done; rm -f $l; g=$(orca tab create --url "$u" --focus --json | jq -er .result.browserPageId) || { kill $p; exit 1; }; exec >/dev/null 2>&1; orca terminal close --terminal "$ORCA_TERMINAL_HANDLE" --tab; while [[ $(orca tab list --json) == *$g* ]]; do sleep 2; done; kill $p' </dev/null
+```sh
+export MONACODIFF_BROWSER='google-chrome --incognito'
+```
+
+In an Orca terminal, open and focus a tab in Orca's built-in browser:
+
+```sh
+monacodiff --browser 'orca tab create --focus --url'
 ```
 
 ## Development

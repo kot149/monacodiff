@@ -20,11 +20,20 @@ Options:
   -p, --port <n>         Port to listen on (default: random free port)
   -b, --base <ref>       Base ref for branch changes (default: the open PR's base, else auto-detected)
   -n, --max-commits <n>  Number of commits to list (default: 200)
+      --browser <cmd>    Run a shell command with the URL as its last argument
+                         (overrides MONACODIFF_BROWSER)
       --no-open          Do not open the browser
       --api-only         Serve only /api (for the Vite dev server)
   -h, --help             Show this help`;
 
-function openBrowser(url: string) {
+function openBrowser(url: string, browser?: string) {
+  if (browser) {
+    // The URL contains only the fixed loopback address and the numeric port.
+    spawn(`${browser} ${url}`, { shell: true, stdio: ['ignore', 'inherit', 'inherit'] })
+      .on('error', (err) => console.error(`monacodiff: ${err.message}`))
+      .unref();
+    return;
+  }
   const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open';
   spawn(cmd, [url], { stdio: 'ignore', detached: true })
     .on('error', () => {})
@@ -40,6 +49,7 @@ async function main() {
       base: { type: 'string', short: 'b' },
       'max-commits': { type: 'string', short: 'n', default: '200' },
       open: { type: 'boolean', default: true },
+      browser: { type: 'string' },
       'api-only': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
     },
@@ -47,6 +57,17 @@ async function main() {
   if (values.help) {
     console.log(USAGE);
     return;
+  }
+
+  const shouldOpen = values.open && !values['api-only'];
+  if (values.browser !== undefined && !shouldOpen) {
+    console.error('monacodiff: --browser cannot be used with --no-open or --api-only');
+    process.exit(2);
+  }
+  const browser = values.browser ?? process.env.MONACODIFF_BROWSER;
+  if (shouldOpen && browser !== undefined && !browser.trim()) {
+    console.error('monacodiff: --browser or MONACODIFF_BROWSER requires a command');
+    process.exit(2);
   }
 
   const prRef = positionals.map(parsePrUrl).find((r) => r !== null) ?? null;
@@ -89,7 +110,7 @@ async function main() {
     const port = typeof addr === 'object' && addr ? addr.port : values.port;
     const url = `http://127.0.0.1:${port}/`;
     console.log(`monacodiff: ${label}\n  ${url}\n  Ctrl-C to stop`);
-    if (!values['api-only'] && values.open) openBrowser(url);
+    if (shouldOpen) openBrowser(url, browser);
   });
 }
 
