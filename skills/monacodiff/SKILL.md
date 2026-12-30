@@ -17,7 +17,9 @@ Without a clear target, use the current repository. Check `git status --short` a
 
 ## Open and share
 
-Start the command as a long-lived background service. Keep the default browser behavior unless a direct link is needed or the user wants only a URL. In those cases add `--no-open`. Wait for the printed loopback URL and check its `/api/state` response. Leave the server running.
+Start the command as a long-lived background service. Let monacodiff open the browser unless a direct link is needed or the user wants only a URL. In those cases add `--no-open`. The printed loopback URL is the startup signal. Leave the server running.
+
+**Launch only.** Unless the user explicitly asks for browser verification, never use agent-browser, DevTools MCP, or other browser automation to check tabs, inspect the page, or confirm it opened. Only fetch `/api/state` when needed to resolve the selection, using a plain HTTP request.
 
 The default local view selects uncommitted changes (including staged and untracked files), otherwise the branch when `base` is set, otherwise HEAD. PR and path comparisons open their full diff.
 
@@ -30,4 +32,4 @@ For a specific selection, append a fragment to the printed URL using full SHAs f
 
 Never link to missing rows: the viewer falls back to its default. Increase `--max-commits` if history is truncated. If the target is still unavailable, explain the limitation.
 
-For a direct link, open the complete URL once with the available browser opener unless the user wants only the link. Reply with the chosen scope and clickable URL. Report startup errors; do not claim a browser opened based on server readiness alone.
+For a direct link, pass the complete URL once to the configured or system URL opener unless the user wants only the link. Report any startup or opener errors. Otherwise reply with the chosen scope and clickable URL, then stop.
