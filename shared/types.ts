@@ -14,6 +14,7 @@ export interface ViewSettings {
   sideBySide: boolean;
   ignoreWhitespace: boolean;
   hideUnchanged: boolean;
+  hideTests: boolean;
   wordWrap: boolean;
   explorerCollapsed: boolean;
   commitsCollapsed: boolean;
@@ -30,6 +31,7 @@ export const DEFAULT_VIEW_SETTINGS: ViewSettings = {
   sideBySide: true,
   ignoreWhitespace: false,
   hideUnchanged: false,
+  hideTests: false,
   wordWrap: false,
   explorerCollapsed: false,
   commitsCollapsed: false,

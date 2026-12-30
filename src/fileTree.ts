@@ -1,7 +1,7 @@
 import { EMPTY, WORKTREE, changedFileKey, type ChangePhase, type ChangedFile } from '../shared/types.ts';
 import { showCopyMenu, type CopyItem } from './contextMenu.ts';
 import { h } from './dom.ts';
-import { basename, STATUS_TITLE } from './treeModel.ts';
+import { basename, isTestPath, STATUS_TITLE } from './treeModel.ts';
 
 interface TreeNode {
   name: string;
@@ -92,9 +92,10 @@ function groupDetail(group: TreeNode): string {
 }
 
 /** Groups the changes of a submodule into its committed and uncommitted parts. */
-function buildTree(files: ChangedFile[]): TreeNode {
+function buildTree(files: ChangedFile[], filter: string): TreeNode {
   const root = dirNode('', '');
   for (const file of files) {
+    if (filter && !file.path.toLowerCase().includes(filter)) continue;
     if (!file.phase || !file.repo) {
       addFile(root, file.path.split('/'), file);
       continue;
@@ -114,7 +115,9 @@ function buildTree(files: ChangedFile[]): TreeNode {
 /** Directory tree of the files changed by the current selection. */
 export class FileTree {
   readonly el: HTMLElement;
+  readonly summary = h('span', { class: 'summary' });
   private files: ChangedFile[] = [];
+  private hasChanges = false;
   private filter = '';
   private current: string | null = null;
   private collapsed = new Set<string>();
@@ -139,15 +142,36 @@ export class FileTree {
     this.el.addEventListener('keydown', (e) => this.onKey(e));
   }
 
-  setFiles(files: ChangedFile[], current: string | null) {
-    this.files = files;
+  clear() {
+    this.files = [];
+    this.hasChanges = false;
+    this.current = null;
+    this.summary.replaceChildren();
+    this.render();
+  }
+
+  setFiles(files: ChangedFile[], current: string | null, hideTests: boolean) {
+    this.hasChanges = files.length > 0;
+    this.files = hideTests ? files.filter((file) => !isTestPath(file.path)) : files;
     this.current = current;
+    let adds = 0;
+    let dels = 0;
+    for (const file of this.files) {
+      adds += file.additions ?? 0;
+      dels += file.deletions ?? 0;
+    }
+    this.summary.replaceChildren(
+      `${this.files.length} `,
+      h('span', { class: 'add' }, `+${adds}`),
+      ' ',
+      h('span', { class: 'del' }, `−${dels}`),
+    );
     this.render();
   }
 
   setFilter(filter: string) {
     this.filter = filter.toLowerCase();
-    this.render();
+    if (this.files.length) this.render();
   }
 
   setCurrent(key: string | null) {
@@ -207,7 +231,6 @@ export class FileTree {
   }
 
   private render() {
-    const files = this.filter ? this.files.filter((f) => f.path.toLowerCase().includes(this.filter)) : this.files;
     this.visibleFiles = [];
     const rows: HTMLElement[] = [];
 
@@ -320,10 +343,10 @@ export class FileTree {
       }
     };
 
-    walk(buildTree(files), 0);
+    walk(buildTree(this.files, this.filter), 0);
 
     if (rows.length === 0) {
-      rows.push(h('div', { class: 'empty' }, this.files.length === 0 ? 'No changes' : 'No files match the filter'));
+      rows.push(h('div', { class: 'empty' }, this.hasChanges ? 'No files match the filter' : 'No changes'));
     }
     this.el.replaceChildren(...rows);
   }

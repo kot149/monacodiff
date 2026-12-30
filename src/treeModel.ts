@@ -41,6 +41,14 @@ export function basename(p: string): string {
   return p.slice(p.lastIndexOf('/') + 1);
 }
 
+export function isTestPath(path: string): boolean {
+  return (
+    /(?:^|\/)(?:tests?|__tests__)\//i.test(path) ||
+    /[._](?:test|spec)\.[^/]+$/i.test(path) ||
+    /(?:^|\/)test_[^/]+\.py$/i.test(path)
+  );
+}
+
 export const STATUS_TITLE: Record<string, string> = {
   A: 'Added',
   M: 'Modified',

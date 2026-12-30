@@ -66,16 +66,15 @@ const prLink = h('a', { class: 'pr-link', target: '_blank', rel: 'noreferrer', h
 const errorBox = h('div', { class: 'error', hidden: true });
 const selTitle = h('div', { class: 'sel-title' });
 const selDetail = h('div', { class: 'sel-detail' });
-const fileSummary = h('span', { class: 'summary' });
 const filterInput = h('input', {
   class: 'filter',
   type: 'search',
   placeholder: 'Filter files',
   spellcheck: 'false',
-  oninput: (e: Event) => fileTree.setFilter((e.target as HTMLInputElement).value),
-}) as HTMLInputElement;
+  oninput: () => fileTree.setFilter(filterInput.value),
+});
 
-function toggle(key: keyof ViewOptions, label: string, icon: string, title: string) {
+function toggle(key: keyof ViewOptions | 'hideTests', label: string, icon: string, title: string) {
   const btn = h(
     'button',
     {
@@ -87,7 +86,9 @@ function toggle(key: keyof ViewOptions, label: string, icon: string, title: stri
         saveSettings({ [key]: options[key] });
         btn.classList.toggle('on', options[key]);
         btn.setAttribute('aria-pressed', String(options[key]));
-        viewer.setOptions(options);
+        if (key === 'hideTests') {
+          if (files.length) fileTree.setFiles(files, currentKey, options.hideTests);
+        } else viewer.setOptions(options);
       },
     },
     h('span', { class: `codicon codicon-${icon}` }),
@@ -195,7 +196,7 @@ const changesPane = pane(
   'changes',
   'Changes',
   [
-    fileSummary,
+    fileTree.summary,
     h('span', { class: 'spacer' }),
     h(
       'button',
@@ -208,7 +209,16 @@ const changesPane = pane(
       h('span', { class: 'codicon codicon-collapse-all' }),
     ),
   ],
-  [h('div', { class: 'selection' }, selTitle, selDetail), h('div', { class: 'filter-wrap' }, filterInput), fileTree.el],
+  [
+    h('div', { class: 'selection' }, selTitle, selDetail),
+    h(
+      'div',
+      { class: 'filter-wrap' },
+      filterInput,
+      toggle('hideTests', 'Hide tests', 'beaker', 'Hide test files and directories from Changes'),
+    ),
+    fileTree.el,
+  ],
 );
 for (const tree of [explorer.el, commitTree.el, fileTree.el]) tree.replaceChildren(loadingRow());
 
@@ -400,9 +410,8 @@ async function loadFiles(keepView: boolean) {
   viewer.invalidate();
   if (!keepView) {
     files = [];
-    fileTree.setFiles([], null);
+    fileTree.clear();
     explorer.setChanges([]);
-    fileSummary.textContent = '';
     viewer.showPlaceholder('');
     if (previous) currentFile = null;
   }
@@ -427,23 +436,13 @@ async function loadFiles(keepView: boolean) {
     files = [];
     currentKey = null;
     currentFile = null;
-    fileTree.setFiles([], null);
+    fileTree.clear();
     explorer.setChanges([]);
-    fileSummary.textContent = '';
     writeHash();
     viewer.showPlaceholder('');
     showError(err);
     return;
   }
-  const adds = files.reduce((n, f) => n + (f.additions ?? 0), 0);
-  const dels = files.reduce((n, f) => n + (f.deletions ?? 0), 0);
-  fileSummary.replaceChildren(
-    `${files.length} `,
-    h('span', { class: 'add' }, `+${adds}`),
-    ' ',
-    h('span', { class: 'del' }, `−${dels}`),
-  );
-
   explorer.setChanges(files);
   void loadTree(!refreshDisk);
 
@@ -451,7 +450,7 @@ async function loadFiles(keepView: boolean) {
   const keep =
     files.find((f) => changedFileKey(f) === currentKey) ??
     (currentFile?.unchanged && changedFileKey(currentFile) === currentKey ? currentFile : undefined);
-  fileTree.setFiles(files, keep && !keep.unchanged ? currentKey : null);
+  fileTree.setFiles(files, keep && !keep.unchanged ? currentKey : null, options.hideTests);
   const next = keep ?? fileTree.order()[0];
   if (next) openFile(next, keepView && !!keep);
   else {
@@ -459,7 +458,11 @@ async function loadFiles(keepView: boolean) {
     currentFile = null;
     writeHash();
     viewer.showPlaceholder(
-      target.worktree && target.commits.length === 0 && !state.dirty ? 'Working tree is clean' : 'No changes',
+      files.length
+        ? 'Select a file'
+        : target.worktree && target.commits.length === 0 && !state.dirty
+          ? 'Working tree is clean'
+          : 'No changes',
     );
   }
 }

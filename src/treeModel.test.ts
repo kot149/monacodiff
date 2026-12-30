@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { basename, buildTree, compact, sortedDirs } from './treeModel.ts';
+import { basename, buildTree, compact, isTestPath, sortedDirs } from './treeModel.ts';
 
 const id = (p: string) => p;
 
@@ -33,6 +33,35 @@ describe('sortedDirs', () => {
   test('sorts compacted subdirectories by name', () => {
     const root = buildTree(['zeta/1.ts', 'alpha/beta/2.ts', 'mid/3.ts'], id);
     expect(sortedDirs(root).map((d) => d.name)).toEqual(['alpha/beta', 'mid', 'zeta']);
+  });
+});
+
+describe('isTestPath', () => {
+  test('matches test files and everything inside test directories', () => {
+    for (const path of [
+      'foo.test.ts',
+      'src/foo.spec.tsx',
+      'foo_test.go',
+      'lib/test_foo.py',
+      'tests/data.json',
+      'src/__tests__/foo.ts',
+      'pkg/test/unit/helper.js',
+    ]) {
+      expect(isTestPath(path)).toBe(true);
+    }
+  });
+
+  test('keeps similar names and non-test files', () => {
+    for (const path of [
+      'src/foo.ts',
+      'contest.ts',
+      'latest/user.ts',
+      'tests-ui/index.ts',
+      'foo.test.ts/assets/icon.svg',
+      'src/test_utils.ts',
+    ]) {
+      expect(isTestPath(path)).toBe(false);
+    }
   });
 });
 
